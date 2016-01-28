@@ -1542,6 +1542,9 @@ static int32_t stk3x1x_enable_als(struct stk3x1x_data *ps_data, uint8_t enable)
 
 	if (enable)
 	{
+		/* Deliver a fresh sample even when the ambient light is unchanged. */
+		ps_data->als_lux_last = -STK_ALS_CHANGE_THD;
+		input_abs_set_val(ps_data->als_input_dev, ABS_MISC, -1);
 		ps_data->als_enabled = true;
 #ifdef STK_POLL_ALS
 		hrtimer_start(&ps_data->als_timer, ps_data->als_poll_delay, HRTIMER_MODE_REL);
