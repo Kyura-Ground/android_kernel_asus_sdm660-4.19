@@ -63,6 +63,7 @@ struct dmabuf_list_entry {
 
 struct kgsl_dma_buf_meta {
 	struct kgsl_mem_entry *entry;
+	struct kgsl_device *device;
 	struct dma_buf_attachment *attach;
 	struct dma_buf *dmabuf;
 	struct sg_table *table;
@@ -273,6 +274,7 @@ static void add_dmabuf_list(struct kgsl_dma_buf_meta *meta)
 		list_add(&dle->node, &kgsl_dmabuf_list);
 		meta->dle = dle;
 		list_add(&meta->node, &dle->dmabuf_list);
+		kgsl_trace_gpu_mem_total(meta->device, meta->entry->memdesc.size);
 	}
 	spin_unlock(&kgsl_dmabuf_lock);
 }
@@ -289,6 +291,8 @@ static void remove_dmabuf_list(struct kgsl_dma_buf_meta *meta)
 	if (list_empty(&dle->dmabuf_list)) {
 		list_del(&dle->node);
 		kfree(dle);
+		kgsl_trace_gpu_mem_total(meta->device,
+				-(meta->entry->memdesc.size));
 	}
 	spin_unlock(&kgsl_dmabuf_lock);
 }
@@ -3101,6 +3105,7 @@ static int kgsl_setup_dma_buf(struct kgsl_device *device,
 		attach->dma_map_attrs |= DMA_ATTR_SKIP_CPU_SYNC;
 
 	meta->dmabuf = dmabuf;
+	meta->device = device;
 	meta->attach = attach;
 	meta->entry = entry;
 
