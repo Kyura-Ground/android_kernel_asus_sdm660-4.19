@@ -57,6 +57,7 @@ int msm_comm_scale_clocks(struct msm_vidc_core *core);
 int msm_comm_scale_clocks_load(struct msm_vidc_core *core,
 		int num_mbs_per_sec, enum load_calc_quirks quirks);
 void msm_comm_flush_dynamic_buffers(struct msm_vidc_inst *inst);
+bool msm_comm_stop_streaming_on_close(struct vb2_queue *q);
 int msm_comm_flush(struct msm_vidc_inst *inst, u32 flags);
 int msm_comm_release_scratch_buffers(struct msm_vidc_inst *inst,
 					bool check_for_reuse);

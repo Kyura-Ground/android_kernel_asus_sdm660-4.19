@@ -4632,6 +4632,23 @@ error:
 	return rc;
 }
 
+bool msm_comm_stop_streaming_on_close(struct vb2_queue *q)
+{
+	struct msm_vidc_inst *inst = vb2_get_drv_priv(q);
+	struct vb2_buffer *vb;
+
+	/* Only final queue release runs after the last HFI callback. */
+	if (kref_read(&inst->kref) || !q->streaming)
+		return false;
+
+	list_for_each_entry(vb, &q->queued_list, queued_entry) {
+		if (vb->state == VB2_BUF_STATE_ACTIVE)
+			vb2_buffer_done(vb, VB2_BUF_STATE_ERROR);
+	}
+
+	return true;
+}
+
 static void msm_comm_flush_in_invalid_state(struct msm_vidc_inst *inst)
 {
 	struct list_head *ptr, *next;

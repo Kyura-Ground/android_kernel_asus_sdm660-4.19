@@ -1876,6 +1876,9 @@ static void msm_vdec_stop_streaming(struct vb2_queue *q)
 		return;
 	}
 
+	if (msm_comm_stop_streaming_on_close(q))
+		return;
+
 	inst = q->drv_priv;
 	dprintk(VIDC_DBG, "Streamoff called on: %d capability\n", q->type);
 	switch (q->type) {
