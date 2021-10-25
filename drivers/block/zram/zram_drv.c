@@ -2137,6 +2137,12 @@ static int zram_remove(struct zram *zram)
 	pr_info("Removed device: %s\n", zram->disk->disk_name);
 
 	del_gendisk(zram->disk);
+	/*
+	 * A disksize_store() racing the first reset may have allocated a
+	 * new pool. Release it now that del_gendisk() has drained sysfs.
+	 */
+	zram_reset_device(zram);
+
 	blk_cleanup_queue(zram->disk->queue);
 	put_disk(zram->disk);
 	kfree(zram);
