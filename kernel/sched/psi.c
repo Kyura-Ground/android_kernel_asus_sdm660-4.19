@@ -1176,7 +1176,6 @@ struct psi_trigger *psi_trigger_create(struct psi_group *group,
 	t->state = state;
 	t->threshold = threshold_us * NSEC_PER_USEC;
 	t->win.size = window_us * NSEC_PER_USEC;
-	window_reset(&t->win, 0, 0, 0);
 
 	t->event = 0;
 	t->last_event_time = 0;
@@ -1204,6 +1203,8 @@ struct psi_trigger *psi_trigger_create(struct psi_group *group,
 		rcu_assign_pointer(group->poll_kworker, kworker);
 	}
 
+	window_reset(&t->win, sched_clock(),
+		     group->total[PSI_POLL][t->state], 0);
 	list_add(&t->node, &group->triggers);
 	group->poll_min_period = min(group->poll_min_period,
 		div_u64(t->win.size, UPDATES_PER_WINDOW));
