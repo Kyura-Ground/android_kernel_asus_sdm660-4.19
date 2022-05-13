@@ -524,6 +524,7 @@ EXPORT_SYMBOL_GPL(is_dma_buf_file);
 
 static struct file *dma_buf_getfile(size_t size, int flags)
 {
+	static atomic64_t dmabuf_inode = ATOMIC64_INIT(0);
 	struct file *file;
 	struct inode *inode = alloc_anon_inode(dma_buf_mnt->mnt_sb);
 
@@ -533,6 +534,8 @@ static struct file *dma_buf_getfile(size_t size, int flags)
 	inode->i_size = size;
 	inode_set_bytes(inode, size);
 
+	/* get_next_ino() can repeat while a buffer's sysfs entry is still live. */
+	inode->i_ino = atomic64_add_return(1, &dmabuf_inode);
 	file = alloc_file_pseudo(inode, dma_buf_mnt, "dmabuf",
 				 flags, &dma_buf_fops);
 	if (IS_ERR(file))
