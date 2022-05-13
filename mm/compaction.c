@@ -1730,7 +1730,7 @@ static unsigned long fast_find_migrateblock(struct compact_control *cc)
 	if (pfn == cc->migrate_pfn)
 		pfn = reinit_migrate_pfn(cc);
 
-	return pfn;
+	return max(pfn, cc->zone->zone_start_pfn);
 }
 
 /*
