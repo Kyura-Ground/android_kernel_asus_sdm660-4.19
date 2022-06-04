@@ -265,9 +265,7 @@
 };
 
 &pm660l_wled {
-	qcom,led-strings-list = [00 01];
-	qcom,enabled-strings = [00 01];
-	qcom,default-led-sink-config = <0x3>;
+	qcom,string-cfg = <3>;
 	status = "ok";
 };
 
