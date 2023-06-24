@@ -1754,6 +1754,10 @@ static int migrate_zspage(struct zs_pool *pool, struct size_class *class,
 		record_obj(handle, free_obj);
 		unpin_tag(handle);
 		obj_free(class, used_obj);
+
+		/* No need to scan the remaining subpages of an empty source. */
+		if (!get_zspage_inuse(get_zspage(s_page)))
+			break;
 	}
 
 	/* Remember last position in this iteration */
