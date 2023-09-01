@@ -574,13 +574,14 @@ static unsigned long isolate_freepages_block(struct compact_control *cc,
 		/*
 		 * For compound pages such as THP and hugetlbfs, we can save
 		 * potentially a lot of iterations if we skip them at once.
-		 * The check is racy, but we can consider only valid values
-		 * and the only danger is skipping too much.
+		 * A racy order must not skip past the end of the block or
+		 * strict isolation could mistake a hole for success.
 		 */
 		if (PageCompound(page)) {
 			const unsigned int order = compound_order(page);
 
-			if (likely(order < MAX_ORDER)) {
+			if (likely(order < MAX_ORDER) &&
+			    (1UL << order) <= end_pfn - blockpfn) {
 				blockpfn += (1UL << order) - 1;
 				cursor += (1UL << order) - 1;
 			}
@@ -637,10 +638,7 @@ isolate_fail:
 	if (locked)
 		spin_unlock_irqrestore(&cc->zone->lock, flags);
 
-	/*
-	 * There is a tiny chance that we have read bogus compound_order(),
-	 * so be careful to not go outside of the pageblock.
-	 */
+	/* A stride or a free buddy can carry us past the block end. */
 	if (unlikely(blockpfn > end_pfn))
 		blockpfn = end_pfn;
 
