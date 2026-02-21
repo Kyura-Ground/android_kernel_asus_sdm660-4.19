@@ -1239,6 +1239,17 @@ config SCHED_TUNE
 
 	  If unsure, say N.
 
+config SCHED_TUNE_DUMMY
+	bool "Dummy schedtune cgroup for Android compatibility"
+	depends on CGROUPS
+	depends on SMP
+	depends on UCLAMP_TASK
+	depends on !SCHED_TUNE
+	default n
+	help
+	  Keep the legacy schedtune cgroup available for Android userspace while
+	  UClamp controls scheduler behavior. Writes to schedtune hints are ignored.
+
 config SYSFS_DEPRECATED
 	bool "Enable deprecated sysfs features to support old userspace tools"
 	depends on SYSFS
