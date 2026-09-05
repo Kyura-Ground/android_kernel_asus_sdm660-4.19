@@ -1172,30 +1172,12 @@ void mem_cgroup_update_lru_size(struct lruvec *lruvec, enum lru_list lru,
 				int zid, int nr_pages)
 {
 	struct mem_cgroup_per_node *mz;
-	unsigned long *lru_size;
 
 	if (mem_cgroup_disabled())
 		return;
 
 	mz = container_of(lruvec, struct mem_cgroup_per_node, lruvec);
-	lru_size = &mz->lru_zone_size[zid][lru];
-
-	if (nr_pages < 0) {
-		unsigned long subtract = -nr_pages;
-
-		/* 
-		 * Безопасное вычитание: если мы пытаемся вычесть больше страниц,
-		 * чем сейчас есть в счетчике, просто сбрасываем счетчик в 0.
-		 * Это предотвращает underflow и ложные срабатывания WARN.
-		 */
-		if (*lru_size < subtract)
-			*lru_size = 0;
-		else
-			*lru_size -= subtract;
-	}
-
-	if (nr_pages > 0)
-		*lru_size += nr_pages;
+	mz->lru_zone_size[zid][lru] += nr_pages;
 }
 
 bool task_in_mem_cgroup(struct task_struct *task, struct mem_cgroup *memcg)
