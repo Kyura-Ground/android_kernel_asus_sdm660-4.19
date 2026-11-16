@@ -558,13 +558,13 @@ static unsigned long isolate_freepages_block(struct compact_control *cc,
 		struct page *page = cursor;
 
 		/*
-		 * Periodically drop the lock (if held) regardless of its
-		 * contention, to give chance to IRQs. Abort if fatal signal
-		 * pending or async compaction detects need_resched()
+		 * Drop the zone lock periodically to let IRQs run. A stride
+		 * or a compound page can skip every aligned PFN, so count
+		 * actual probes instead.
 		 */
-		if (!(blockpfn % SWAP_CLUSTER_MAX)
-		    && compact_unlock_should_abort(&cc->zone->lock, flags,
-								&locked, cc))
+		if (!(nr_scanned % COMPACT_CLUSTER_MAX) &&
+		    compact_unlock_should_abort(&cc->zone->lock, flags,
+						&locked, cc))
 			break;
 
 		nr_scanned++;
