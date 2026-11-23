@@ -5918,8 +5918,14 @@ static int sdhci_msm_remove(struct platform_device *pdev)
 	struct sdhci_msm_pltfm_data *pdata = msm_host->pdata;
 	int nr_groups = msm_host->pdata->pm_qos_data.cpu_group_map.nr_groups;
 	int i;
-	int dead = (readl_relaxed(host->ioaddr + SDHCI_INT_STATUS) ==
-			0xffffffff);
+	int dead;
+
+	pm_runtime_get_sync(&pdev->dev);
+	pm_runtime_disable(&pdev->dev);
+	pm_runtime_put_noidle(&pdev->dev);
+
+	dead = (readl_relaxed(host->ioaddr + SDHCI_INT_STATUS) ==
+		0xffffffff);
 
 	pr_debug("%s: %s Enter\n", dev_name(&pdev->dev), __func__);
 	if (!gpio_is_valid(msm_host->pdata->status_gpio))
@@ -5927,7 +5933,6 @@ static int sdhci_msm_remove(struct platform_device *pdev)
 
 	device_remove_file(&pdev->dev, &msm_host->auto_cmd21_attr);
 	device_remove_file(&pdev->dev, &msm_host->msm_bus_vote.max_bus_bw);
-	pm_runtime_disable(&pdev->dev);
 
 	if (msm_host->pm_qos_group_enable) {
 		struct sdhci_msm_pm_qos_group *group;
