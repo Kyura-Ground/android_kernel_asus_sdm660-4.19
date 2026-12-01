@@ -3214,25 +3214,28 @@ static int afe_port_topology_deregister(u16 port_id)
 	uint32_t build_branch_version = 0;
 	uint32_t afe_api_version = 0;
 
-	ret = q6core_get_avcs_avs_build_version_info(
-			&build_major_version, &build_minor_version,
-			&build_branch_version);
-	if (ret < 0)
-		goto done;
-
 	ret = q6core_get_avcs_api_version_per_service(
 			APRV2_IDS_SERVICE_ID_ADSP_AFE_V);
 	if (ret < 0)
 		goto done;
 	afe_api_version = ret;
+	if (afe_api_version < AFE_API_VERSION_V9) {
+		ret = 0;
+		goto done;
+	}
+
+	ret = q6core_get_avcs_avs_build_version_info(&build_major_version,
+						     &build_minor_version,
+						     &build_branch_version);
+	if (ret < 0)
+		goto done;
 	pr_debug("%s: mjor: %u, mnor: %u, brnch: %u, afe_api: %u\n",
 		__func__, build_major_version, build_minor_version,
 		build_branch_version, afe_api_version);
 	if ((build_major_version != AVS_BUILD_MAJOR_VERSION_V2) ||
 			(build_minor_version != AVS_BUILD_MINOR_VERSION_V9) ||
 			(build_branch_version !=
-				AVS_BUILD_BRANCH_VERSION_V3) ||
-				(afe_api_version < AFE_API_VERSION_V9)) {
+				AVS_BUILD_BRANCH_VERSION_V3)) {
 		ret = 0;
 		goto done;
 	}
