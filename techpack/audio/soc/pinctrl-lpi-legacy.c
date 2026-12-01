@@ -511,25 +511,6 @@ static const struct gpio_chip lpi_gpio_template = {
 	.dbg_show		= lpi_gpio_dbg_show,
 };
 
-static int lpi_get_lpass_core_hw_clk(struct device *dev,
-				     struct lpi_gpio_state *state)
-{
-	struct clk *lpass_core_hw_vote = NULL;
-	int ret = 0;
-
-	if (state->lpass_core_hw_vote == NULL) {
-		lpass_core_hw_vote = devm_clk_get(dev, "lpass_core_hw_vote");
-		if (IS_ERR(lpass_core_hw_vote) || lpass_core_hw_vote == NULL) {
-			ret = PTR_ERR(lpass_core_hw_vote);
-			dev_dbg(dev, "%s: clk get %s failed %d\n",
-				__func__, "lpass_core_hw_vote", ret);
-			return ret;
-		}
-		state->lpass_core_hw_vote = lpass_core_hw_vote;
-	}
-	return 0;
-}
-
 static int lpi_pinctrl_probe(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
@@ -567,6 +548,11 @@ static int lpi_pinctrl_probe(struct platform_device *pdev)
 	platform_set_drvdata(pdev, state);
 
 	state->dev = &pdev->dev;
+
+	state->lpass_core_hw_vote =
+		devm_clk_get_optional(dev, "lpass_core_hw_vote");
+	if (IS_ERR(state->lpass_core_hw_vote))
+		return PTR_ERR(state->lpass_core_hw_vote);
 
 	pindesc = devm_kcalloc(dev, npins, sizeof(*pindesc), GFP_KERNEL);
 	if (!pindesc)
@@ -649,12 +635,6 @@ static int lpi_pinctrl_probe(struct platform_device *pdev)
 		goto err_snd_evt;
 	}
 
-	/* Register LPASS core hw vote */
-	ret = lpi_get_lpass_core_hw_clk(dev, state);
-	if (ret)
-		dev_dbg(dev, "%s: unable to get core clk handle %d\n",
-			__func__, ret);
-
 	state->core_hw_vote_status = false;
 	pm_runtime_set_autosuspend_delay(&pdev->dev, LPI_AUTO_SUSPEND_DELAY);
 	pm_runtime_use_autosuspend(&pdev->dev);
@@ -698,12 +678,8 @@ static int lpi_pinctrl_runtime_resume(struct device *dev)
 	struct lpi_gpio_state *state = dev_get_drvdata(dev);
 	int ret = 0;
 
-	ret = lpi_get_lpass_core_hw_clk(dev, state);
-	if (ret) {
-		dev_err(dev, "%s: unable to get core clk handle %d\n",
-			__func__, ret);
+	if (!state->lpass_core_hw_vote)
 		return 0;
-	}
 
 	ret = clk_prepare_enable(state->lpass_core_hw_vote);
 	if (ret < 0)
@@ -719,14 +695,9 @@ static int lpi_pinctrl_runtime_resume(struct device *dev)
 static int lpi_pinctrl_runtime_suspend(struct device *dev)
 {
 	struct lpi_gpio_state *state = dev_get_drvdata(dev);
-	int ret = 0;
 
-	ret = lpi_get_lpass_core_hw_clk(dev, state);
-	if (ret) {
-		dev_err(dev, "%s: unable to get core clk handle %d\n",
-			__func__, ret);
+	if (!state->lpass_core_hw_vote)
 		return 0;
-	}
 
 	if (state->core_hw_vote_status) {
 		clk_disable_unprepare(state->lpass_core_hw_vote);
