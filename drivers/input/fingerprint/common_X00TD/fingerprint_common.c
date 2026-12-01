@@ -163,11 +163,13 @@ int commonfp_request_irq(irq_handler_t handler, irq_handler_t thread_fn, unsigne
 		printk(KERN_INFO"irq has been requested\n");
 		return ret;
 	}
+	irq_set_status_flags(fp_g.irq_num, IRQ_NOAUTOEN);
 /* Huaqin modify for ZQL1650-143 by wangxiang at 2018/02/09 start */
 	ret = request_threaded_irq(fp_g.irq_num,handler,thread_fn,flags,name,dev);
 /* Huaqin modify for ZQL1650-143 by wangxiang at 2018/02/09 end */
 	if(ret){
 		printk(KERN_ERR"commonfp request irq failed,error number is %d,irq = %d\n",ret,fp_g.irq_num);
+		return ret;
 	}
 
 	irq_flag = 1;
@@ -181,6 +183,7 @@ void commonfp_free_irq(void *dev_id)
 		printk(KERN_INFO"irq has been free\n");
 		return;
 	}
+	commonfp_irq_disable();
 	free_irq(fp_g.irq_num,dev_id);
 	irq_flag = 0;
 	printk(KERN_INFO"commonfp free_irq SUCCESS\n");
