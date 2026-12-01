@@ -23484,7 +23484,8 @@ static void hdd_update_chan_info(struct hdd_context *hdd_ctx,
 			struct scan_chan_info *info, uint32_t cmd_flag)
 {
 	if ((info->cmd_flag != WMI_CHAN_InFO_START_RESP) &&
-	   (info->cmd_flag != WMI_CHAN_InFO_END_RESP))
+	    (info->cmd_flag != WMI_CHAN_InFO_END_RESP) &&
+	    (info->cmd_flag != WMI_CHAN_INFO_ENTRY_RESP))
 		hdd_err("cmd flag is invalid: %d", info->cmd_flag);
 
 	mutex_lock(&hdd_ctx->chan_info_lock);
