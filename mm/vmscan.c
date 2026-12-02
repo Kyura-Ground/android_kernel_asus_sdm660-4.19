@@ -3569,12 +3569,17 @@ restart:
 		priv->mm_stats[MM_NONLEAF_FOUND]++;
 
 		if (!walk_pte_range(&val, addr, next, walk))
-			continue;
+			goto next_vma;
 
 		priv->mm_stats[MM_NONLEAF_ADDED]++;
 
 		/* carry over to the next generation */
 		update_bloom_filter(priv->lruvec, priv->max_seq + 1, pmd + i);
+next_vma:
+		if (walk->vma && walk->vma != vma) {
+			walk_pmd_range_locked(pud, -1, vma, walk, bitmap, &pos);
+			vma = walk->vma;
+		}
 	}
 
 	walk_pmd_range_locked(pud, -1, vma, walk, bitmap, &pos);
@@ -3644,11 +3649,12 @@ static void walk_mm(struct lruvec *lruvec, struct mm_struct *mm, struct lru_gen_
 
 	do {
 		DEFINE_MAX_SEQ(lruvec);
+
 		err = -EBUSY;
 
 		/* another thread might have called inc_max_seq() */
- 		if (walk->max_seq != max_seq)
- 			break;
+		if (walk->max_seq != max_seq)
+			break;
 
 		/* page_update_gen() requires stable page_memcg() */
 		if (!mem_cgroup_trylock_pages(memcg))
@@ -3661,9 +3667,15 @@ static void walk_mm(struct lruvec *lruvec, struct mm_struct *mm, struct lru_gen_
 			mmap_read_unlock(mm);
 		}
 
-		cond_resched();
 		mem_cgroup_unlock_pages();
 
+		if (walk->batched) {
+			spin_lock_irq(&pgdat->lru_lock);
+			reset_batch_size(lruvec, walk);
+			spin_unlock_irq(&pgdat->lru_lock);
+		}
+
+		cond_resched();
 	} while (err == -EAGAIN);
 }
 
@@ -5362,6 +5374,7 @@ static void shrink_node_memcg(struct pglist_data *pgdat, struct mem_cgroup *memc
 
 	if (lru_gen_enabled()) {
 		lru_gen_shrink_lruvec(lruvec, sc);
+		*lru_pages = 0;
 		return;
 	}
 
