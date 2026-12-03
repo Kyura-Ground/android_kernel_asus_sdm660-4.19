@@ -14,7 +14,6 @@
 #include <linux/clk.h>
 #include <linux/err.h>
 #include <linux/io.h>
-#include <linux/spinlock.h>
 #include <linux/pm_wakeup.h>
 #include <linux/kthread.h>
 #include <linux/cdev.h>
@@ -39,6 +38,7 @@
 #include <linux/regulator/consumer.h>
 #include <linux/fb.h>
 #include <linux/notifier.h>
+#include <linux/spinlock.h>
 #include "../common_X00TD/fingerprint_common.h"
 
 typedef struct key_report {
@@ -98,7 +98,6 @@ static int isInKeyMode = 0; // key mode
 static int irq_flag = 0;
 static int screen_status = 1; // screen on
 static u8 cdfinger_debug = 0x01;
-static char wake_flag = 0;
 #define CDFINGER_DBG(fmt, args...) \
 	do{ \
 		if(cdfinger_debug & 0x01) \
@@ -120,8 +119,12 @@ struct cdfingerfp_data {
 	struct input_dev* cdfinger_input;
 	struct notifier_block notifier;
 	struct mutex buf_lock;
+	spinlock_t wake_lock_lock;
+	bool wake_lock_active;
 	int irq_enable_status;
 }*g_cdfingerfp_data;
+
+static void cdfinger_wake_lock(struct cdfingerfp_data *pdata, int arg);
 
 static struct cdfinger_key_map maps[] = {
 	{ EV_KEY, CF_KEY_INPUT_HOME },
@@ -210,6 +213,7 @@ static int cdfinger_free_gpio(struct cdfingerfp_data *cdfinger)
 		gpio_free(cdfinger->reset_num);
 	}
 #endif
+	cdfinger_wake_lock(cdfinger, 0);
 
 	irq_flag = 0;
 #if 0
@@ -313,26 +317,31 @@ static int cdfinger_release(struct inode *inode,struct file *file)
 	{
 		return -EIO;
 	}
+	cdfinger_wake_lock(cdfingerfp, 0);
 	file->private_data = NULL;
 	return 0;
 }
 
-static void cdfinger_wake_lock(struct cdfingerfp_data *pdata,int arg)
+static void cdfinger_wake_lock(struct cdfingerfp_data *pdata, int arg)
 {
+	unsigned long flags;
+
+	spin_lock_irqsave(&pdata->wake_lock_lock, flags);
 	if(arg)
 	{
-		if(wake_flag == 0){
+		if (!pdata->wake_lock_active) {
+			pdata->wake_lock_active = true;
 			__pm_stay_awake(pdata->cdfinger_lock);
-			wake_flag = 1;
 		}
 	}
 	else
 	{
-		if(wake_flag == 1){
+		if (pdata->wake_lock_active) {
+			pdata->wake_lock_active = false;
 			__pm_relax(pdata->cdfinger_lock);
-			wake_flag = 0;
 		}
 	}
+	spin_unlock_irqrestore(&pdata->wake_lock_lock, flags);
 }
 static void cdfinger_async_report(void)
 {
@@ -499,6 +508,9 @@ static long cdfinger_ioctl(struct file* filp, unsigned int cmd, unsigned long ar
 		case CDFINGER_WAKE_LOCK:
 			cdfinger_wake_lock(cdfinger,arg);
 			break;
+		case CDFINGER_RELEASE_WAKELOCK:
+			cdfinger_wake_lock(cdfinger, 0);
+			break;
 		case CDFINGER_RELEASE_DEVICE:
 			cdfinger_free_gpio(cdfinger);
 			if (cdfinger->cdfinger_input != NULL) {
@@ -611,6 +623,7 @@ static int cdfinger_probe(struct platform_device *pdev)
 	cdfingerdev->miscdev = &st_cdfinger_dev;
 	cdfingerdev->cdfinger_dev = pdev;
 	mutex_init(&cdfingerdev->buf_lock);
+	spin_lock_init(&cdfingerdev->wake_lock_lock);
 	cdfingerdev->cdfinger_lock = wakeup_source_register(NULL, "cdfinger wakelock");
 	status=cdfinger_parse_dts(&cdfingerdev->cdfinger_dev->dev, cdfingerdev);
 	if (status != 0) {

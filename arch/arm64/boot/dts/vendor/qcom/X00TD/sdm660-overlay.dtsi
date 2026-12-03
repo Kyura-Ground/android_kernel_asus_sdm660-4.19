@@ -1,18 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0 */
 
 / {
-cpus {
-	cpu@0 {
-		efficiency = <618>;
-		capacity-dmips-mhz = <618>;
-	};
-
-	cpu@4 {
-		efficiency = <1024>;
-		capacity-dmips-mhz = <1024>;
-	};
-};
-
 energy_costs: energy-costs {
 	compatible = "sched-energy";
 
@@ -117,7 +105,21 @@ energy_costs: energy-costs {
 	/delete-node/ vbat_adc;
 	/delete-node/ vbat_low;
 	/delete-node/ vbat_too_low;
-	qcom,msm_fastrpc {
-		/delete-property/ qcom,fastrpc-adsp-sensors-pdr;
+
+	/* X00TD's GPU bin has fewer states than the SDM660 cold floor. */
+	mpm-lowf {
+		cooling-maps {
+			gpu_vdd_cdev {
+				cooling-device = <&msm_gpu 0 0>;
+			};
+		};
+	};
+
+	camera-lowf {
+		cooling-maps {
+			gpu_vdd_cdev {
+				cooling-device = <&msm_gpu 0 0>;
+			};
+		};
 	};
 };
