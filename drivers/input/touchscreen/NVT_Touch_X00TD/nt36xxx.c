@@ -1573,6 +1573,7 @@ static int32_t nvt_ts_probe(struct i2c_client *client, const struct i2c_device_i
 	}
 
 	ts->client = client;
+	ts->irq_wake_enabled = false;
 	i2c_set_clientdata(client, ts);
 
 	//---parse dts---
@@ -1893,6 +1894,7 @@ static int32_t nvt_ts_suspend(struct device *dev)
 	struct nvt_ts_data *data = dev_get_drvdata(dev);
 // Huaqin add for vsp/vsn. by zhengwu.lu. at 2018/03/07  end
 	uint8_t buf[4] = {0};
+	int ret;
 #if MT_PROTOCOL_B
 	uint32_t i = 0;
 #endif
@@ -1935,7 +1937,13 @@ static int32_t nvt_ts_suspend(struct device *dev)
 		buf[1] = 0x13;
 		CTP_I2C_WRITE(ts->client, I2C_FW_Address, buf, 2);
 
-		enable_irq_wake(ts->client->irq);
+		if (!ts->irq_wake_enabled) {
+			ret = enable_irq_wake(ts->client->irq);
+			if (ret)
+				NVT_ERR("enable IRQ wake failed, ret=%d\n", ret);
+			else
+				ts->irq_wake_enabled = true;
+		}
 
 		NVT_LOG("Enter gesture mode\n");
 	}
@@ -1999,8 +2007,17 @@ static int32_t nvt_ts_resume(struct device *dev)
 {
 // Huaqin add for vsp/vsn. by zhengwu.lu. at 2018/03/07  start
 	struct nvt_ts_data *data = dev_get_drvdata(dev);
+	int ret;
 	nvt_lcm_power_source_ctrl(data, 1);//enable vsp/vsn
 // Huaqin add for vsp/vsn. by zhengwu.lu. at 2018/03/07  end
+	if (ts->irq_wake_enabled) {
+		ret = disable_irq_wake(ts->client->irq);
+		if (ret)
+			NVT_ERR("disable IRQ wake failed, ret=%d\n", ret);
+		else
+			ts->irq_wake_enabled = false;
+	}
+
 	if (bTouchIsAwake) {
 		NVT_LOG("Touch is already resume\n");
 		return 0;
