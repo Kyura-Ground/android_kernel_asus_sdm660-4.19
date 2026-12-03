@@ -1912,6 +1912,10 @@ void nvt_mp_parse_dt(struct device_node *root, const char *node_compatible)
 			break;
 		}
 	}
+	if (!child) {
+		NVT_LOG("no MP criteria for PID %04X; using defaults\n", ts->nvt_pid);
+		return;
+	}
 
 	/* MP Config*/
 	nvt_mp_parse_u32(np, "IC_X_CFG_SIZE", &IC_X_CFG_SIZE);
@@ -2002,6 +2006,7 @@ void nvt_mp_parse_dt(struct device_node *root, const char *node_compatible)
 	nvt_mp_parse_u32(np, "PS_Config_Lmt_FW_Diff_N", &PS_Config_Lmt_FW_Diff_N);
 
 	NVT_LOG("Parse mp criteria done!\n");
+	of_node_put(child);
 }
 #endif
 
