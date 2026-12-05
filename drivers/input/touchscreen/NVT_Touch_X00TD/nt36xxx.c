@@ -40,9 +40,6 @@
 #include <linux/input/mt.h>
 #include <linux/of_gpio.h>
 #include <linux/of_irq.h>
-//Huaqin add for Reduce the bright screen time by qimaokang at 2018/4/20 start
-#include <linux/kthread.h>
-//Huaqin add for Reduce the bright screen time by qimaokang at 2018/4/20 end
 
 #if defined(CONFIG_FB)
 #include <linux/notifier.h>
@@ -2050,14 +2047,6 @@ static int32_t nvt_ts_resume(struct device *dev)
 
 	return 0;
 }
-//Huaqin add for Reduce the bright screen time by qimaokang at 2018/4/20 start
-int fb_nvt_ts_resume(void *data)
-{
-	nvt_ts_resume(data);
-
-	return 0;
-}
-//Huaqin add for Reduce the bright screen time by qimaokang at 2018/4/20 end
 #if defined(CONFIG_FB)
 static int fb_notifier_callback(struct notifier_block *self, unsigned long event, void *data)
 {
@@ -2070,13 +2059,25 @@ static int fb_notifier_callback(struct notifier_block *self, unsigned long event
 		blank = evdata->data;
 		if (*blank == FB_BLANK_POWERDOWN) {
 			nvt_ts_suspend(&ts->client->dev);
+		} else if (*blank == FB_BLANK_UNBLANK) {
+			/* Keep an extra IRQ hold across the panel reset. */
+			if (!ts->panel_irq_disabled) {
+				disable_irq(ts->client->irq);
+				ts->panel_irq_disabled = true;
+			}
+			flush_work(&ts->nvt_work);
 		}
-	} else if (evdata && evdata->data && event == FB_EVENT_BLANK) {
+	} else if (evdata && evdata->data &&
+		   (event == FB_EVENT_BLANK ||
+		    event == FB_R_EARLY_EVENT_BLANK)) {
 		blank = evdata->data;
 		if (*blank == FB_BLANK_UNBLANK) {
-//Huaqin add for Reduce the bright screen time by qimaokang at 2018/4/20 start
-			kthread_run(fb_nvt_ts_resume,&ts->client->dev,"tp_resume");
-//Huaqin add for Reduce the bright screen time by qimaokang at 2018/4/20 end
+			if (event == FB_EVENT_BLANK)
+				nvt_ts_resume(&ts->client->dev);
+			if (ts->panel_irq_disabled) {
+				ts->panel_irq_disabled = false;
+				enable_irq(ts->client->irq);
+			}
 		}
 	}
 
