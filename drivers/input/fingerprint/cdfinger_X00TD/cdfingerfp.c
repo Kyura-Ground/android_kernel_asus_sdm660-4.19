@@ -121,6 +121,8 @@ struct cdfingerfp_data {
 	struct mutex buf_lock;
 	spinlock_t wake_lock_lock;
 	bool wake_lock_active;
+	bool removed;
+	unsigned int users;
 	int irq_enable_status;
 }*g_cdfingerfp_data;
 
@@ -213,6 +215,7 @@ static int cdfinger_free_gpio(struct cdfingerfp_data *cdfinger)
 		gpio_free(cdfinger->reset_num);
 	}
 #endif
+	cdfinger->irq_enable_status = 0;
 	cdfinger_wake_lock(cdfinger, 0);
 
 	irq_flag = 0;
@@ -299,8 +302,23 @@ static int cdfinger_power_off(struct cdfingerfp_data *pdata)
 
 static int cdfinger_open(struct inode *inode,struct file *file)
 {
-	file->private_data = g_cdfingerfp_data;
-	return 0;
+	struct cdfingerfp_data *cdfinger = g_cdfingerfp_data;
+	int ret = 0;
+
+	if (!cdfinger)
+		return -ENODEV;
+
+	mutex_lock(&cdfinger->buf_lock);
+	if (cdfinger->removed) {
+		ret = -ENODEV;
+		goto out;
+	}
+	cdfinger->users++;
+	file->private_data = cdfinger;
+
+out:
+	mutex_unlock(&cdfinger->buf_lock);
+	return ret;
 }
 
 static int cdfinger_async_fasync(int fd,struct file *file,int mode)
@@ -317,8 +335,15 @@ static int cdfinger_release(struct inode *inode,struct file *file)
 	{
 		return -EIO;
 	}
-	cdfinger_wake_lock(cdfingerfp, 0);
+	mutex_lock(&cdfingerfp->buf_lock);
+	if (!--cdfingerfp->users) {
+		if (irq_flag)
+			cdfinger_free_gpio(cdfingerfp);
+		else
+			cdfinger_wake_lock(cdfingerfp, 0);
+	}
 	file->private_data = NULL;
+	mutex_unlock(&cdfingerfp->buf_lock);
 	return 0;
 }
 
@@ -495,8 +520,13 @@ static int cdfinger_report_key(struct cdfingerfp_data *cdfinger, unsigned long a
 static long cdfinger_ioctl(struct file* filp, unsigned int cmd, unsigned long arg)
 {
 	int err = 0;
+	bool deregister = false;
 	struct cdfingerfp_data *cdfinger = filp->private_data;
 	mutex_lock(&cdfinger->buf_lock);
+	if (cdfinger->removed) {
+		err = cmd == CDFINGER_RELEASE_DEVICE ? 0 : -ENODEV;
+		goto out;
+	}
 	switch (cmd) {
 		case CDFINGER_INIT_GPIO:
 			err = cdfinger_init_gpio(cdfinger);
@@ -515,7 +545,8 @@ static long cdfinger_ioctl(struct file* filp, unsigned int cmd, unsigned long ar
 			cdfinger_free_gpio(cdfinger);
 			if (cdfinger->cdfinger_input != NULL) {
 			}
-			misc_deregister(cdfinger->miscdev);
+			cdfinger->removed = true;
+			deregister = true;
 			err = cdfinger_power_off(cdfinger);
 			break;
 		case CDFINGER_POWER_ON:
@@ -545,7 +576,11 @@ static long cdfinger_ioctl(struct file* filp, unsigned int cmd, unsigned long ar
 		default:
 			break;	
 	}
+out:
 	mutex_unlock(&cdfinger->buf_lock);
+	/* misc_open holds misc_mtx while acquiring buf_lock. */
+	if (deregister)
+		misc_deregister(cdfinger->miscdev);
 	return err;
 }
 /* Huaqin modify for TT1240582 by puqirui at 2018/09/21 end */
@@ -613,50 +648,65 @@ static int cdfinger_probe(struct platform_device *pdev)
 	int i = 0;
 
 	CDFINGER_DBG("cdfinger probe ing\n");
-	status = misc_register(&st_cdfinger_dev);
-	if (status) {
-		CDFINGER_DBG("cdfinger misc register err%d\n",status);
-		return -1;	
-	}
-
 	cdfingerdev = kzalloc(sizeof(struct cdfingerfp_data),GFP_KERNEL);
+	if (!cdfingerdev)
+		return -ENOMEM;
+
 	cdfingerdev->miscdev = &st_cdfinger_dev;
 	cdfingerdev->cdfinger_dev = pdev;
 	mutex_init(&cdfingerdev->buf_lock);
 	spin_lock_init(&cdfingerdev->wake_lock_lock);
 	cdfingerdev->cdfinger_lock = wakeup_source_register(NULL, "cdfinger wakelock");
+	if (!cdfingerdev->cdfinger_lock) {
+		status = -ENOMEM;
+		goto free_data;
+	}
+
 	status=cdfinger_parse_dts(&cdfingerdev->cdfinger_dev->dev, cdfingerdev);
 	if (status != 0) {
 		CDFINGER_DBG("cdfinger parse err %d\n",status);
-		goto unregister_dev;	
+		goto unregister_wakeup;
 	}
 
 	cdfingerdev->cdfinger_input = input_allocate_device();
 	if(!cdfingerdev->cdfinger_input){
 		CDFINGER_ERR("crate cdfinger_input faile!\n");
-		goto unregister_dev;	
+		status = -ENOMEM;
+		goto unregister_wakeup;
 	}
 	for (i = 0; i < ARRAY_SIZE(maps); i++)
 		input_set_capability(cdfingerdev->cdfinger_input, maps[i].type, maps[i].code);
 	cdfingerdev->cdfinger_input->name=INPUT_DEVICE_NAME;
 
 
-	if(input_register_device(cdfingerdev->cdfinger_input))
-	{
-	  input_free_device(cdfingerdev->cdfinger_input);
-	  cdfingerdev->cdfinger_input = NULL;
-	  goto unregister_dev;
+	status = input_register_device(cdfingerdev->cdfinger_input);
+	if (status) {
+		input_free_device(cdfingerdev->cdfinger_input);
+		goto unregister_wakeup;
 	}
 	
+	g_cdfingerfp_data = cdfingerdev;
 	cdfingerdev->notifier.notifier_call = cdfinger_fb_notifier_callback;
-    	fb_register_client(&cdfingerdev->notifier);
+	status = fb_register_client(&cdfingerdev->notifier);
+	if (status)
+		goto unregister_input;
+
+	status = misc_register(&st_cdfinger_dev);
+	if (status)
+		goto unregister_notifier;
 	//cdfinger_power_on(cdfingerdev);
 	//cdfinger_reset_gpio_init(cdfingerdev, 10);
 	//cdfinger_eint_gpio_init(cdfingerdev);
-	g_cdfingerfp_data = cdfingerdev;
 	return 0;
-unregister_dev:
-	misc_deregister(&st_cdfinger_dev);
+
+unregister_notifier:
+	fb_unregister_client(&cdfingerdev->notifier);
+unregister_input:
+	g_cdfingerfp_data = NULL;
+	input_unregister_device(cdfingerdev->cdfinger_input);
+unregister_wakeup:
+	wakeup_source_unregister(cdfingerdev->cdfinger_lock);
+free_data:
 	kfree(cdfingerdev);
 	return  status;
 }

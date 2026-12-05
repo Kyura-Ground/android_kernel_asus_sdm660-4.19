@@ -25,7 +25,8 @@
 #define DEV_NAME "common,fingerprint"
 
 static atomic_t irq_sync = ATOMIC_INIT(0);
-static int irq_flag;
+static DEFINE_MUTEX(irq_lock);
+static void *irq_owner;
 
 static struct fp_common_resource fp_g;
 
@@ -147,64 +148,68 @@ exit:
 	return ret;
 }
 
-/* Huaqin modify for ZQL1650-143 by wangxiang at 2018/02/09 start */
-int commonfp_request_irq(irq_handler_t handler, irq_handler_t thread_fn, unsigned long flags,
-	    const char *name, void *dev)
-/* Huaqin modify for ZQL1650-143 by wangxiang at 2018/02/09 end */
+static void commonfp_irq_disable_locked(void)
 {
-	int ret = -EINVAL;
-/* Huaqin modify for ZQL1650-143 by wangxiang at 2018/02/09 start */
-	if(handler == NULL && thread_fn == NULL)
-/* Huaqin modify for ZQL1650-143 by wangxiang at 2018/02/09 end */
-		return ret;
-	if(irq_flag == 1)
-	{
-		ret = 0;
-		printk(KERN_INFO"irq has been requested\n");
-		return ret;
+	if (atomic_cmpxchg(&irq_sync, 1, 0)) {
+		disable_irq_wake(fp_g.irq_num);
+		disable_irq(fp_g.irq_num);
 	}
-	irq_set_status_flags(fp_g.irq_num, IRQ_NOAUTOEN);
-/* Huaqin modify for ZQL1650-143 by wangxiang at 2018/02/09 start */
-	ret = request_threaded_irq(fp_g.irq_num,handler,thread_fn,flags,name,dev);
-/* Huaqin modify for ZQL1650-143 by wangxiang at 2018/02/09 end */
-	if(ret){
-		printk(KERN_ERR"commonfp request irq failed,error number is %d,irq = %d\n",ret,fp_g.irq_num);
-		return ret;
+}
+
+int commonfp_request_irq(irq_handler_t handler, irq_handler_t thread_fn,
+			 unsigned long flags, const char *name, void *dev)
+{
+	int ret;
+
+	if ((!handler && !thread_fn) || !dev)
+		return -EINVAL;
+
+	mutex_lock(&irq_lock);
+	if (irq_owner) {
+		ret = irq_owner == dev ? 0 : -EBUSY;
+		goto out;
 	}
 
-	irq_flag = 1;
+	irq_set_status_flags(fp_g.irq_num, IRQ_NOAUTOEN);
+	ret = request_threaded_irq(fp_g.irq_num, handler, thread_fn, flags,
+				   name, dev);
+	if (!ret)
+		irq_owner = dev;
+
+out:
+	mutex_unlock(&irq_lock);
 	return ret;
 }
 
 void commonfp_free_irq(void *dev_id)
 {
-	if(irq_flag == 0)
-	{
-		printk(KERN_INFO"irq has been free\n");
-		return;
-	}
-	commonfp_irq_disable();
-	free_irq(fp_g.irq_num,dev_id);
-	irq_flag = 0;
-	printk(KERN_INFO"commonfp free_irq SUCCESS\n");
+	mutex_lock(&irq_lock);
+	if (!irq_owner || irq_owner != dev_id)
+		goto out;
 
+	commonfp_irq_disable_locked();
+	free_irq(fp_g.irq_num, dev_id);
+	irq_owner = NULL;
+
+out:
+	mutex_unlock(&irq_lock);
 }
 
 void commonfp_irq_enable(void)
 {
-	if(!atomic_cmpxchg(&irq_sync,0,1))
-	{
+	mutex_lock(&irq_lock);
+	if (irq_owner && !atomic_cmpxchg(&irq_sync, 0, 1)) {
 		enable_irq(fp_g.irq_num);
 		enable_irq_wake(fp_g.irq_num);
 	}
+	mutex_unlock(&irq_lock);
 }
+
 void commonfp_irq_disable(void)
 {
-	if(atomic_cmpxchg(&irq_sync,1,0))
-	{
-		disable_irq_wake(fp_g.irq_num);
-		disable_irq(fp_g.irq_num);
-	}
+	mutex_lock(&irq_lock);
+	commonfp_irq_disable_locked();
+	mutex_unlock(&irq_lock);
 }
 
 
@@ -310,8 +315,6 @@ static int fp_common_probe(struct platform_device *pdev)
 	fp_g.irq_num = gpio_to_irq(fp_g.irq_gpio);
 	gpio_direction_input(fp_g.irq_gpio);
 #endif
-
-	irq_flag = 0;
 
 	printk(KERN_ERR"fp_common_probe probe OK\n");
 

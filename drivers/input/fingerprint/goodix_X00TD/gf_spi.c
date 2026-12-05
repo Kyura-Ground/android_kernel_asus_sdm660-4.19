@@ -518,36 +518,43 @@ static int gf_open(struct inode *inode, struct file *filp)
 		}
 	}
 
-	gf_power_on(gf_dev);
-
-	if (status == 0) {
-		if (status == 0) {
-			gf_dev->users++;
-			filp->private_data = gf_dev;
-			nonseekable_open(inode, filp);
-			pr_info("Succeed to open device. irq = %d\n",
-					gf_dev->irq);
-
-			status = commonfp_request_irq(NULL,gf_irq,
-			IRQF_TRIGGER_RISING | IRQF_ONESHOT,
-			"gf", gf_dev);
-
-			if (status) {
-				pr_err("failed to request IRQ:%d\n", status);
-				return status;
-			}
-			commonfp_irq_enable();
-			gf_dev->irq_enabled = 1;
-			commonfp_irq_disable();
-
-			if (gf_dev->users == 1)
-				commonfp_irq_enable();
-			gf_hw_reset(gf_dev, 3);
-			gf_dev->device_available = 1;
-		}
-	} else {
+	if (status) {
 		pr_info("No device for minor %d\n", iminor(inode));
+		goto out;
 	}
+
+	if (!gf_dev->users) {
+		status = commonfp_request_irq(NULL, gf_irq,
+					      IRQF_TRIGGER_RISING | IRQF_ONESHOT,
+					      "gf", gf_dev);
+		if (status) {
+			pr_err("failed to request IRQ:%d\n", status);
+			goto out;
+		}
+
+		status = gf_power_on(gf_dev);
+		if (status)
+			goto free_irq;
+
+		commonfp_irq_enable();
+		status = gf_hw_reset(gf_dev, 3);
+		if (status)
+			goto free_irq;
+
+		gf_dev->irq_enabled = 1;
+		gf_dev->device_available = 1;
+	}
+
+	gf_dev->users++;
+	filp->private_data = gf_dev;
+	nonseekable_open(inode, filp);
+	pr_info("Succeed to open device. irq = %d\n", gf_dev->irq);
+	goto out;
+
+free_irq:
+	commonfp_free_irq(gf_dev);
+	gf_power_off(gf_dev);
+out:
 	mutex_unlock(&device_list_lock);
 	return status;
 }
@@ -578,8 +585,8 @@ static int gf_release(struct inode *inode, struct file *filp)
 	if (!gf_dev->users) {
 
 		pr_info("disble_irq. irq = %d\n", gf_dev->irq);
-		commonfp_irq_disable();
 		commonfp_free_irq(gf_dev);
+		gf_dev->irq_enabled = 0;
 		/*power off the sensor*/
 		gf_dev->device_available = 0;
 		gf_power_off(gf_dev);
