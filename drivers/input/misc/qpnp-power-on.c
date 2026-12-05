@@ -2270,6 +2270,9 @@ static int qpnp_pon_read_hardware_info(struct qpnp_pon *pon, bool sys_reset)
 		}
 		poff_sts = buf[0] | (u16)(buf[1] << 8);
 	}
+	dev_info(dev, "PMIC@SID%d: Power-off raw status: 0x%04x, offset: %d\n",
+		 to_spmi_device(dev->parent)->usid, poff_sts,
+		 reason_index_offset);
 	index = ffs(poff_sts) - 1 + reason_index_offset;
 	if (index >= ARRAY_SIZE(qpnp_poff_reason) || index < 0 ||
 					index < reason_index_offset) {
