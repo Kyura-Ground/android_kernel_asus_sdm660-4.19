@@ -84,6 +84,7 @@ static struct selinux_ss selinux_ss;
 void selinux_ss_init(struct selinux_ss **ss)
 {
 	rwlock_init(&selinux_ss.policy_rwlock);
+	mutex_init(&selinux_ss.policy_mutex);
 	mutex_init(&selinux_ss.status_lock);
 	*ss = &selinux_ss;
 }
@@ -2136,7 +2137,8 @@ static int security_preserve_bools(struct selinux_state *state,
  * This function will flush the access vector cache after
  * loading the new policy.
  */
-int security_load_policy(struct selinux_state *state, void *data, size_t len)
+static int __security_load_policy(struct selinux_state *state, void *data,
+				  size_t len)
 {
 	struct policydb *policydb;
 	struct sidtab *oldsidtab, *newsidtab;
@@ -2290,6 +2292,120 @@ err:
 
 out:
 	kfree(oldpolicydb);
+	return rc;
+}
+
+int security_load_policy(struct selinux_state *state, void *data, size_t len)
+{
+	int rc;
+
+	mutex_lock(&state->ss->policy_mutex);
+	rc = __security_load_policy(state, data, len);
+	mutex_unlock(&state->ss->policy_mutex);
+	return rc;
+}
+
+/* The caller holds policy_mutex or owns a private policydb. */
+static int policydb_snapshot(struct policydb *policydb, void **data, size_t *len)
+{
+	struct policy_file fp = { .len = SIZE_MAX };
+	int rc;
+
+	rc = policydb_write(policydb, &fp);
+	if (rc)
+		return rc;
+	*len = SIZE_MAX - fp.len;
+	*data = vmalloc(*len);
+	if (!*data)
+		return -ENOMEM;
+
+	fp.data = *data;
+	fp.len = *len;
+	rc = policydb_write(policydb, &fp);
+	if (rc) {
+		vfree(*data);
+		*data = NULL;
+	}
+	return rc;
+}
+
+/**
+ * security_update_policy - Modify a private policy copy and publish it.
+ * @state: SELinux state
+ * @update: Sleepable callback which preserves existing symbol values and classes
+ * @arg: Callback data
+ *
+ * Serialize with policy loads and boolean commits. Readers keep using the old
+ * policy while the callback allocates, and only the final swap takes the rwlock.
+ * Existing SID values and the class mapping remain valid across this update.
+ */
+int security_update_policy(struct selinux_state *state,
+			   int (*update)(struct policydb *, void *), void *arg)
+{
+	struct policydb *policydb = &state->ss->policydb;
+	struct policydb *newpolicydb;
+	struct policy_file fp = { .len = SIZE_MAX };
+	unsigned long flags;
+	void *data = NULL;
+	size_t len;
+	u32 seqno;
+	int rc;
+
+	mutex_lock(&state->ss->policy_mutex);
+	if (!selinux_initialized(state)) {
+		rc = -EINVAL;
+		goto out_unlock;
+	}
+	newpolicydb = kzalloc(sizeof(*newpolicydb), GFP_KERNEL);
+	if (!newpolicydb) {
+		rc = -ENOMEM;
+		goto out_unlock;
+	}
+	rc = policydb_snapshot(policydb, &data, &len);
+	if (rc)
+		goto out_free;
+	fp.data = data;
+	fp.len = len;
+	rc = policydb_read(newpolicydb, &fp);
+	vfree(data);
+	if (rc)
+		goto out_free;
+
+	/* Older policy writers omit these Android config flags. */
+	newpolicydb->android_netlink_route = policydb->android_netlink_route;
+	newpolicydb->android_netlink_getneigh = policydb->android_netlink_getneigh;
+	newpolicydb->len = len;
+	rc = update(newpolicydb, arg);
+	if (rc)
+		goto out_destroy;
+
+	fp.data = NULL;
+	fp.len = SIZE_MAX;
+	rc = policydb_write(newpolicydb, &fp);
+	if (rc)
+		goto out_destroy;
+	newpolicydb->len = SIZE_MAX - fp.len;
+
+	write_lock_irqsave(&state->ss->policy_rwlock, flags);
+	swap(*policydb, *newpolicydb);
+	seqno = ++state->ss->latest_granting;
+	write_unlock_irqrestore(&state->ss->policy_rwlock, flags);
+
+	policydb_destroy(newpolicydb);
+	kfree(newpolicydb);
+	avc_ss_reset(state->avc, seqno);
+	selnl_notify_policyload(seqno);
+	selinux_status_update_policyload(state, seqno);
+	selinux_netlbl_cache_invalidate();
+	selinux_xfrm_notify_policyload();
+	goto out_unlock;
+
+out_destroy:
+	policydb_destroy(newpolicydb);
+out_free:
+	kfree(newpolicydb);
+out_unlock:
+	mutex_unlock(&state->ss->policy_mutex);
 	return rc;
 }
 
@@ -2905,7 +3021,7 @@ err:
 }
 
 
-int security_set_bools(struct selinux_state *state, int len, int *values)
+static int __security_set_bools(struct selinux_state *state, int len, int *values)
 {
 	struct policydb *policydb;
 	int i, rc;
@@ -2954,6 +3070,16 @@ out:
 		selinux_status_update_policyload(state, seqno);
 		selinux_xfrm_notify_policyload();
 	}
+	return rc;
+}
+
+int security_set_bools(struct selinux_state *state, int len, int *values)
+{
+	int rc;
+
+	mutex_lock(&state->ss->policy_mutex);
+	rc = __security_set_bools(state, len, values);
+	mutex_unlock(&state->ss->policy_mutex);
 	return rc;
 }
 
