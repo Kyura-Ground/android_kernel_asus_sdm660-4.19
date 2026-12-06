@@ -1,6 +1,10 @@
 /* SPDX-License-Identifier: GPL-2.0 */
 
 / {
+	chosen {
+		bootargs = "rcupdate.rcu_normal_after_boot=1 quiet cgroup_disable=pressure noirqdebug printk.always_kmsg_dump=1";
+	};
+
 energy_costs: energy-costs {
 	compatible = "sched-energy";
 
@@ -37,8 +41,9 @@ energy_costs: energy-costs {
 		compatible = "removed-dma-pool", "ramoops";
 		no-map;
 		reg = <0x0 0xA0000000 0x0 0x00400000>;
+		record-size = <0x00100000>;
 		console-size = <0x200000>;
-		pmsg-size = <0x200000>;
+		pmsg-size = <0x00100000>;
 		};
 
 		cont_splash_mem: splash_region@9d400000 {
