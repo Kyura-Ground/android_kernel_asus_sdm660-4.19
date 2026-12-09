@@ -250,6 +250,17 @@
 &pm660_charger {
        ADC_SW_EN-gpios59 = <&tlmm 71 0x0>;
        ADCPWREN_PMI_GP1-gpios34 = <&tlmm 3 0x0>;
+	/* Keep the battery charge current at 0.5C for the 5000mAh pack. */
+	qcom,fcc-max-ua = <2500000>;
+	qcom,usb-icl-ua = <2500000>;
+	qcom,thermal-mitigation = <2500000 2000000 1700000
+				   1400000 1000000 500000>;
+};
+
+&qrd_batterydata {
+	qcom,3292665_huaqin_ql1626cos_5000mah_averaged_masterslave_jan8th2018 {
+		qcom,fastchg-current-ma = <2500>;
+	};
 };
 /* Huaqin modify for ZQL1650-70 Identify Adapter ID by fangaijun at 2018/02/8 end */
 
