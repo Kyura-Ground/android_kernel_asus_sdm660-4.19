@@ -988,6 +988,9 @@ static int himax_mcu_read_FW_status(uint8_t *state_addr, uint8_t *tmp_addr)
 
 static void himax_mcu_irq_switch(int switch_on)
 {
+	if (READ_ONCE(private_ts->stopping))
+		return;
+
 	if (switch_on) {
 		if (private_ts->use_irq) {
 			himax_int_enable(switch_on);
@@ -999,7 +1002,8 @@ static void himax_mcu_irq_switch(int switch_on)
 			himax_int_enable(switch_on);
 		} else {
 			hrtimer_cancel(&private_ts->timer);
-			cancel_work_sync(&private_ts->work);
+			if (current_work() != &private_ts->work)
+				cancel_work_sync(&private_ts->work);
 		}
 	}
 }

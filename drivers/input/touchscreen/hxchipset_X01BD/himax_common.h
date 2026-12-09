@@ -297,6 +297,9 @@ struct himax_ts_data {
 	bool is_esd_event;
 //Huaqin add for ESD test bu xudongfang at 2018/11/05 end
 	bool suspended;
+	bool stopping;
+	bool irq_registered;
+	bool irq_wake_enabled;
 	atomic_t suspend_mode;
 	uint8_t x_channel;
 	uint8_t y_channel;
@@ -362,6 +365,8 @@ struct himax_ts_data {
 	struct notifier_block fb_notif;
 	struct workqueue_struct *himax_att_wq;
 	struct delayed_work work_att;
+	struct work_struct resume_work;
+	bool fb_registered;
 #elif defined(CONFIG_HAS_EARLYSUSPEND)
 	struct early_suspend early_suspend;
 #endif

@@ -474,10 +474,7 @@ int32_t himax_tp_info_proc_init(void)
 }
 /**********add ito test mode function  *******************/
 int himax_TestResultLen=0;
-static struct platform_device hwinfo_device= {
-	.name = HWINFO_NAME,
-	.id = -1,
-};
+static struct platform_device *hwinfo_device;
 extern int32_t himax_selftest_open(void);
 static ssize_t himax_test_show(struct device *dev,struct device_attribute *attr,char *buf)
 {
@@ -519,6 +516,22 @@ int himax_test_node_init(struct platform_device *tpinfo_device)
         printk("[himax-ito] %s() - sysfs_create_group() succeeded.", __func__);
     }
     return err;
+}
+
+static void himax_remove_extra_nodes(void)
+{
+#ifdef HX_SMART_WAKEUP
+	proc_remove(nvt_gesture_mode_proc);
+	nvt_gesture_mode_proc = NULL;
+#endif
+	proc_remove(himax_info_proc_entry);
+	himax_info_proc_entry = NULL;
+	if (hwinfo_device) {
+		sysfs_remove_group(&hwinfo_device->dev.kobj,
+				   &ito_test_attribute_group);
+		platform_device_unregister(hwinfo_device);
+		hwinfo_device = NULL;
+	}
 }
 /*************************************************/
 /* Huaqin add by zhangxiude for ITO test end */
@@ -834,19 +847,15 @@ fail_2:
 #endif
 	remove_proc_entry(HIMAX_PROC_SELF_TEST_FILE, himax_touch_proc_dir);
 fail_1:
+	remove_proc_entry(HIMAX_PROC_TOUCH_FOLDER, NULL);
+	himax_touch_proc_dir = NULL;
 	return -ENOMEM;
 }
 
 void himax_common_proc_deinit(void)
 {
-	remove_proc_entry(HIMAX_PROC_SELF_TEST_FILE, himax_touch_proc_dir);
-#ifdef HX_SMART_WAKEUP
-	remove_proc_entry(HIMAX_PROC_GESTURE_FILE, himax_touch_proc_dir);
-	remove_proc_entry(HIMAX_PROC_SMWP_FILE, himax_touch_proc_dir);
-#endif
-#ifdef HX_HIGH_SENSE
-	remove_proc_entry(HIMAX_PROC_HSEN_FILE, himax_touch_proc_dir);
-#endif
+	proc_remove(himax_touch_proc_dir);
+	himax_touch_proc_dir = NULL;
 }
 
 /* File node for SMWP and HSEN - End*/
@@ -2331,7 +2340,8 @@ END_FUNCTION:
 	if (debug_data != NULL)
 		debug_data->fp_ts_dbg_func(ts, HX_FINGER_LEAVE);
 	/* Huaqin add for ZQL1820-861 by zhangxiude at 2018/10/16 start */
-	enable_irq(private_ts->client->irq);// wdd modify for irq timeout
+	if (!READ_ONCE(ts->stopping) && ts->irq_registered)
+		enable_irq(ts->client->irq);
 	/* Huaqin add for ZQL1820-861 by zhangxiude at 2018/10/16 end */
 	return;
 }
@@ -2340,6 +2350,8 @@ enum hrtimer_restart himax_ts_timer_func(struct hrtimer *timer)
 {
 	struct himax_ts_data *ts;
 	ts = container_of(timer, struct himax_ts_data, timer);
+	if (READ_ONCE(ts->stopping))
+		return HRTIMER_NORESTART;
 	queue_work(ts->himax_wq, &ts->work);
 	hrtimer_start(&ts->timer, ktime_set(0, 12500000), HRTIMER_MODE_REL);
 	return HRTIMER_NORESTART;
@@ -2423,6 +2435,8 @@ static void himax_fb_register(struct work_struct *work)
 	I(" %s in\n", __func__);
 	ts->fb_notif.notifier_call = fb_notifier_callback;
 	ret = fb_register_client(&ts->fb_notif);
+	if (!ret)
+		ts->fb_registered = true;
 
 	if (ret) {
 		E(" Unable to register fb_notifier: %d\n", ret);
@@ -2441,6 +2455,7 @@ int himax_chip_common_init(void)
 {
 
 	int i = 0, ret = 0, err = 0;
+	bool input_registered = false;
 	struct himax_ts_data *ts = private_ts;
 	struct himax_i2c_platform_data *pdata;
 //Huaqin add for ESD test bu xudongfang at 2018/11/05 start
@@ -2468,7 +2483,9 @@ int himax_chip_common_init(void)
 		goto err_alloc_touch_data_failed;
 	}
 
-	if (himax_parse_dt(ts, pdata) < 0) {
+	ret = himax_parse_dt(ts, pdata);
+	if (ret < 0) {
+		err = ret;
 		I(" pdata is NULL for DT\n");
 		goto err_alloc_dt_pdata_failed;
 	}
@@ -2478,8 +2495,9 @@ int himax_chip_common_init(void)
 #endif
 /* Huaqin modify for power time long by zhangxiude at 2018/10/16 start*/
 	ret = himax_gpio_power_config(pdata);
-	if ( ret != 0){
-		E("%s:gpio config failed\n",__func__);
+	if (ret != 0) {
+		err = ret;
+		E("%s:gpio config failed\n", __func__);
 		goto err_gpio_config_failed;
 	}
 /* Huaqin modify for power time long by zhangxiude at 2018/10/16 end*/
@@ -2489,6 +2507,7 @@ int himax_chip_common_init(void)
 		atomic_set(&(ts->lcm_ibb_power), 0);
 		ret = nvt_lcm_bias_power_init(ts);
 		if (ret) {
+			err = ret;
 			E("power resource init error!\n");
 			goto err_power_resource_init_fail;
 		}
@@ -2502,6 +2521,7 @@ int himax_chip_common_init(void)
 		ret = pdata->power(1);
 
 		if (ret < 0) {
+			err = ret;
 			E("%s: power on failed\n", __func__);
 			goto err_power_failed;
 		}
@@ -2522,14 +2542,16 @@ int himax_chip_common_init(void)
 		}
 	}
 
-	if(i == g_hx_ic_dt_num) {
-			E("%s: chip detect failed!\n", __func__);
-			goto error_ic_detect_failed;
-		}
+	if (i == g_hx_ic_dt_num) {
+		err = -ENODEV;
+		E("%s: chip detect failed!\n", __func__);
+		goto error_ic_detect_failed;
+	}
 found_hx_chip:	
 	if (g_core_fp.fp_chip_init != NULL) {
 		g_core_fp.fp_chip_init();
 	} else {
+		err = -ENODEV;
 		E("%s: function point of chip_init is NULL!\n", __func__);
 		goto error_ic_detect_failed;
 	}
@@ -2569,6 +2591,7 @@ FW_force_upgrade:
 
 	/*Himax Power On and Load Config*/
 	if (himax_loadSensorConfig(pdata)) {
+		err = -EIO;
 		E("%s: Load Sesnsor configuration failed, unload driver.\n", __func__);
 		goto err_detect_failed;
 	}
@@ -2606,12 +2629,14 @@ FW_force_upgrade:
 	ret = himax_input_register(ts);
 
 	if (ret) {
-		E("%s: Unable to register %s input device\n",
-		  __func__, ts->input_dev->name);
+		err = ret;
+		E("%s: Unable to register input device: %d\n", __func__, ret);
 		goto err_input_register_device_failed;
 	}
+	input_registered = true;
 
 #ifdef CONFIG_FB
+	INIT_WORK(&ts->resume_work, fb_himax_common_resume);
 	ts->himax_att_wq = create_singlethread_workqueue("HMX_ATT_reuqest");
 
 	if (!ts->himax_att_wq) {
@@ -2625,8 +2650,11 @@ FW_force_upgrade:
 #endif
 	/* Huaqin add by zhangxiude for ITO test start */
 	//--------add ito node
-	platform_device_register(&hwinfo_device);
-	himax_test_node_init(&hwinfo_device);
+	hwinfo_device = platform_device_register_simple(HWINFO_NAME, -1, NULL, 0);
+	if (IS_ERR(hwinfo_device))
+		hwinfo_device = NULL;
+	else
+		himax_test_node_init(hwinfo_device);
 	firmware_id=ic_data->vendor_config_ver;
 	himax_tp_info_proc_init();
 	/* Huaqin add by zhangxiude for ITO test end */
@@ -2655,6 +2683,7 @@ FW_force_upgrade:
 	}
 
 	if (himax_common_proc_init()) {
+		err = -ENOMEM;
 		E(" %s: himax_common proc_init failed!\n", __func__);
 		goto err_creat_proc_file_failed;
 	}
@@ -2686,24 +2715,42 @@ FW_force_upgrade:
 #endif
 	return 0;
 err_register_interrupt_failed:
-	remove_proc_entry(HIMAX_PROC_TOUCH_FOLDER, NULL);
+	himax_common_proc_deinit();
+#ifdef HX_AUTO_UPDATE_FW
+	if (ts->himax_update_wq) {
+		cancel_delayed_work_sync(&ts->work_update);
+		destroy_workqueue(ts->himax_update_wq);
+		ts->himax_update_wq = NULL;
+	}
+#endif
+	himax_ts_unregister_interrupt(ts);
 err_creat_proc_file_failed:
 err_report_data_init_failed:
+	himax_remove_extra_nodes();
 #ifdef HX_SMART_WAKEUP
 	wakeup_source_unregister(ts->ts_SMWP_wake_lock);
 #endif
 #ifdef CONFIG_FB
 	cancel_delayed_work_sync(&ts->work_att);
+	if (ts->fb_registered) {
+		fb_unregister_client(&ts->fb_notif);
+		ts->fb_registered = false;
+	}
+	cancel_work_sync(&ts->resume_work);
 	destroy_workqueue(ts->himax_att_wq);
 err_get_intr_bit_failed:
 #endif
 err_input_register_device_failed:
-	input_free_device(ts->input_dev);
+	if (input_registered)
+		input_unregister_device(ts->input_dev);
+	else if (ts->input_dev)
+		input_free_device(ts->input_dev);
 err_detect_failed:
 #ifdef HX_AUTO_UPDATE_FW
-	if (g_auto_update_flag) {
+	if (ts->himax_update_wq) {
 		cancel_delayed_work_sync(&ts->work_update);
 		destroy_workqueue(ts->himax_update_wq);
+		ts->himax_update_wq = NULL;
 	}
 err_update_wq_failed:
 #endif
@@ -2736,45 +2783,49 @@ err_alloc_touch_data_failed:
 err_dt_ic_data_fail:
 	kfree(pdata);
 err_dt_platform_data_fail:
+	i2c_set_clientdata(ts->client, NULL);
+	private_ts = NULL;
+	mutex_destroy(&ts->rw_lock);
 	kfree(ts);
 	probe_fail_flag = 1;
-	return err;
+	return err < 0 ? err : (ret < 0 ? ret : -EIO);
 }
 
 void himax_chip_common_deinit(void)
 {
 	struct himax_ts_data *ts = private_ts;
 
-#ifdef CONFIG_TOUCHSCREEN_HIMAX_DEBUG
-	himax_debug_remove();
-#endif
-
-	remove_proc_entry(HIMAX_PROC_TOUCH_FOLDER, NULL);
+	himax_remove_extra_nodes();
 	himax_common_proc_deinit();
 
-	if (!ts->use_irq) {
-		hrtimer_cancel(&ts->timer);
-		destroy_workqueue(ts->himax_wq);
-	}
-
-#ifdef HX_SMART_WAKEUP
-	wakeup_source_unregister(ts->ts_SMWP_wake_lock);
-#endif
 #ifdef CONFIG_FB
-	if (fb_unregister_client(&ts->fb_notif))
-		E("Error occurred while unregistering fb_notifier.\n");
 	cancel_delayed_work_sync(&ts->work_att);
+	if (ts->fb_registered) {
+		fb_unregister_client(&ts->fb_notif);
+		ts->fb_registered = false;
+	}
+	cancel_work_sync(&ts->resume_work);
 	destroy_workqueue(ts->himax_att_wq);
 #endif
-	input_free_device(ts->input_dev);
 #ifdef HX_ZERO_FLASH
 	cancel_delayed_work_sync(&ts->work_0f_update);
 	destroy_workqueue(ts->himax_0f_update_wq);
 #endif
 #ifdef HX_AUTO_UPDATE_FW
-	cancel_delayed_work_sync(&ts->work_update);
-	destroy_workqueue(ts->himax_update_wq);
+	if (ts->himax_update_wq) {
+		cancel_delayed_work_sync(&ts->work_update);
+		destroy_workqueue(ts->himax_update_wq);
+		ts->himax_update_wq = NULL;
+	}
 #endif
+	himax_ts_unregister_interrupt(ts);
+#ifdef CONFIG_TOUCHSCREEN_HIMAX_DEBUG
+	himax_debug_remove();
+#endif
+#ifdef HX_SMART_WAKEUP
+	wakeup_source_unregister(ts->ts_SMWP_wake_lock);
+#endif
+	input_unregister_device(ts->input_dev);
 	if (gpio_is_valid(ts->pdata->gpio_irq))
 		gpio_free(ts->pdata->gpio_irq);
 #ifdef HX_RST_PIN_FUNC
@@ -2789,6 +2840,9 @@ void himax_chip_common_deinit(void)
 	kfree(hx_touch_data);
 	kfree(ic_data);
 	kfree(ts->pdata);
+	i2c_set_clientdata(ts->client, NULL);
+	private_ts = NULL;
+	mutex_destroy(&ts->rw_lock);
 	kfree(ts);
 	probe_fail_flag = 0;
 

@@ -115,6 +115,8 @@ struct himax_i2c_platform_data {
 };
 
 
+struct himax_ts_data;
+
 extern int irq_enable_count;
 extern int himax_bus_read(uint8_t command, uint8_t *data, uint32_t length, uint8_t toRetry);
 extern int himax_bus_write(uint8_t command, uint8_t *data, uint32_t length, uint8_t toRetry);
@@ -122,12 +124,14 @@ extern int himax_bus_write_command(uint8_t command, uint8_t toRetry);
 extern int himax_bus_master_write(uint8_t *data, uint32_t length, uint8_t toRetry);
 extern void himax_int_enable(int enable);
 extern int himax_ts_register_interrupt(void);
+void himax_ts_unregister_interrupt(struct himax_ts_data *ts);
 extern uint8_t himax_int_gpio_read(int pinnum);
 
 extern int himax_gpio_power_config(struct himax_i2c_platform_data *pdata);
 
 #if defined(CONFIG_FB)
 	extern int fb_notifier_callback(struct notifier_block *self, unsigned long event, void *data);
+	void fb_himax_common_resume(struct work_struct *work);
 #endif
 
 #endif

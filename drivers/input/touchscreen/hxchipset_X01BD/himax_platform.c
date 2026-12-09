@@ -307,6 +307,8 @@ int himax_bus_master_write(uint8_t *data, uint32_t length, uint8_t toRetry)
 void himax_int_enable(int enable)
 {
 	int irqnum = 0;
+	if (!private_ts->irq_registered || READ_ONCE(private_ts->stopping))
+		return;
 	irqnum = private_ts->client->irq;
 
 	if (enable == 1 && irq_enable_count == 0) {
@@ -589,7 +591,10 @@ static void himax_ts_isr_func(struct himax_ts_data *ts)
 
 irqreturn_t himax_ts_thread(int irq, void *ptr)
 {
-	himax_ts_isr_func((struct himax_ts_data *)ptr);
+	struct himax_ts_data *ts = ptr;
+
+	if (!READ_ONCE(ts->stopping))
+		himax_ts_isr_func(ts);
 
 	return IRQ_HANDLED;
 }
@@ -606,6 +611,11 @@ int himax_int_register_trigger(void)
 	struct himax_ts_data *ts = private_ts;
 	struct i2c_client *client = private_ts->client;
 
+	if (READ_ONCE(ts->stopping))
+		return -ENODEV;
+
+	/* The handler may run before request_threaded_irq() returns. */
+	ts->irq_registered = true;
 	if (ic_data->HX_INT_IS_EDGE) {
 		I("%s edge triiger falling\n ", __func__);
 		ret = request_threaded_irq(client->irq, NULL, himax_ts_thread, IRQF_TRIGGER_FALLING | IRQF_ONESHOT, client->name, ts);
@@ -615,14 +625,9 @@ int himax_int_register_trigger(void)
 		I("%s level trigger low\n ", __func__);
 		ret = request_threaded_irq(client->irq, NULL, himax_ts_thread, IRQF_TRIGGER_LOW | IRQF_ONESHOT, client->name, ts);
 	}
+	if (ret)
+		ts->irq_registered = false;
 
-	return ret;
-}
-
-int himax_int_en_set(void)
-{
-	int ret = NO_ERR;
-	ret = himax_int_register_trigger();
 	return ret;
 }
 
@@ -632,8 +637,12 @@ int himax_ts_register_interrupt(void)
 	struct i2c_client *client = private_ts->client;
 	int ret = 0;
 	ts->irq_enabled = 0;
+	hrtimer_init(&ts->timer, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
+	ts->timer.function = himax_ts_timer_func;
 	/* Huaqin add for ZQL1820-861 by zhangxiude at 2018/10/16 start */
 	ts->himax_wq = create_singlethread_workqueue("himax_touch");// wdd modify for irq timeout
+	if (!ts->himax_wq)
+		return -ENOMEM;
 	INIT_WORK(&ts->work, himax_ts_work_func);
 	/* Huaqin add for ZQL1820-861 by zhangxiude at 2018/10/16 end */
 
@@ -647,7 +656,8 @@ int himax_ts_register_interrupt(void)
 			irq_enable_count = 1;
 			I("%s: irq enabled at qpio: %d\n", __func__, client->irq);
 #ifdef HX_SMART_WAKEUP
-			irq_set_irq_wake(client->irq, 1);
+			if (!irq_set_irq_wake(client->irq, 1))
+				ts->irq_wake_enabled = true;
 #endif
 		} else {
 			ts->use_irq = 0;
@@ -662,13 +672,37 @@ int himax_ts_register_interrupt(void)
 		//ts->himax_wq = create_singlethread_workqueue("himax_touch");
 		//INIT_WORK(&ts->work, himax_ts_work_func);
 		/* Huaqin add for ZQL1820-861 by zhangxiude at 2018/10/16 end */
-		hrtimer_init(&ts->timer, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
-		ts->timer.function = himax_ts_timer_func;
 		hrtimer_start(&ts->timer, ktime_set(1, 0), HRTIMER_MODE_REL);
 		I("%s: polling mode enabled\n", __func__);
 	}
 
 	return ret;
+}
+
+void himax_ts_unregister_interrupt(struct himax_ts_data *ts)
+{
+	WRITE_ONCE(ts->stopping, true);
+	if (!ts->himax_wq)
+		return;
+
+	if (ts->irq_registered)
+		disable_irq(ts->client->irq);
+	hrtimer_cancel(&ts->timer);
+	cancel_work_sync(&ts->work);
+	/* A reset already in progress may have restarted the polling timer. */
+	hrtimer_cancel(&ts->timer);
+	if (ts->irq_registered) {
+		if (ts->irq_wake_enabled) {
+			irq_set_irq_wake(ts->client->irq, 0);
+			ts->irq_wake_enabled = false;
+		}
+		free_irq(ts->client->irq, ts);
+		ts->irq_registered = false;
+		irq_enable_count = 0;
+		ts->irq_enabled = 0;
+	}
+	destroy_workqueue(ts->himax_wq);
+	ts->himax_wq = NULL;
 }
 
 static int himax_common_suspend(struct device *dev)
@@ -688,15 +722,16 @@ static int himax_common_resume(struct device *dev)
 }
 
 /* Huaqin add for resume kthread limengxia at 2018/10/18 start */
-int fb_himax_common_resume(void *data)
+#if defined(CONFIG_FB)
+void fb_himax_common_resume(struct work_struct *work)
 {
-	himax_common_resume(data);
+	struct himax_ts_data *ts = container_of(work, struct himax_ts_data,
+					      resume_work);
 
-	return 0;
+	himax_common_resume(&ts->client->dev);
 }
 /* Huaqin add for resume kthread limengxia at 2018/10/18 start */
 
-#if defined(CONFIG_FB)
 int fb_notifier_callback(struct notifier_block *self,
 							unsigned long event, void *data)
 {
@@ -713,13 +748,14 @@ int fb_notifier_callback(struct notifier_block *self,
 		switch (*blank) {
 		case FB_BLANK_UNBLANK:
 			/* Huaqin add for resume kthread limengxia at 2018/10/18 start */
-			kthread_run(fb_himax_common_resume,&ts->client->dev,"tp_resume");
+			schedule_work(&ts->resume_work);
 			/* Huaqin add for resume kthread limengxia at 2018/10/18 end */
 			break;
 		case FB_BLANK_POWERDOWN:
 		case FB_BLANK_HSYNC_SUSPEND:
 		case FB_BLANK_VSYNC_SUSPEND:
 		case FB_BLANK_NORMAL:
+			cancel_work_sync(&ts->resume_work);
 			himax_common_suspend(&ts->client->dev);
 			break;
 		}

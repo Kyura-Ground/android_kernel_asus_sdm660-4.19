@@ -41,8 +41,6 @@ static struct proc_dir_entry *himax_proc_layout_file;
 static struct proc_dir_entry *himax_proc_CRC_test_file;
 
 int himax_touch_proc_init(void);
-void himax_touch_proc_deinit(void);
-extern int himax_int_en_set(void);
 
 #define HIMAX_PROC_REGISTER_FILE	"register"
 struct proc_dir_entry *himax_proc_register_file = NULL;

@@ -216,9 +216,8 @@ static ssize_t himax_int_en_read(struct file *file, char *buf,
 static ssize_t himax_int_en_write(struct file *file, const char *buff,
 									size_t len, loff_t *pos)
 {
-	struct himax_ts_data *ts = private_ts;
 	char buf_tmp[12] = {0};
-	int value, ret = 0;
+	int value;
 
 	if (len >= 12) {
 		I("%s: no command exceeds 12 chars.\n", __func__);
@@ -236,18 +235,7 @@ static ssize_t himax_int_en_write(struct file *file, const char *buff,
 	} else {
 		return -EINVAL;
 	}
-	if (value) {
-		ret = himax_int_en_set();
-
-		if (ret == 0) {
-			ts->irq_enabled = 1;
-			irq_enable_count = 1;
-		}
-	} else {
-		himax_int_enable(0);
-		free_irq(ts->client->irq, ts);
-		ts->irq_enabled = 0;
-	}
+	himax_int_enable(value);
 
 	return len;
 }
@@ -2597,27 +2585,6 @@ fail_1:
 	return -ENOMEM;
 }
 
-void himax_touch_proc_deinit(void)
-{
-	remove_proc_entry(HIMAX_PROC_CRC_TEST_FILE, himax_touch_proc_dir);
-#ifdef HX_ESD_RECOVERY
-	remove_proc_entry(HIMAX_PROC_ESD_CNT_FILE, himax_touch_proc_dir);
-#endif
-	remove_proc_entry(HIMAX_PROC_SENSE_ON_OFF_FILE, himax_touch_proc_dir);
-	remove_proc_entry(HIMAX_PROC_FLASH_DUMP_FILE, himax_touch_proc_dir);
-	remove_proc_entry(HIMAX_PROC_DEBUG_FILE, himax_touch_proc_dir);
-	remove_proc_entry(HIMAX_PROC_FW_DEBUG_FILE, himax_touch_proc_dir);
-	remove_proc_entry(HIMAX_PROC_DD_DEBUG_FILE, himax_touch_proc_dir);
-	remove_proc_entry(HIMAX_PROC_REGISTER_FILE, himax_touch_proc_dir);
-	remove_proc_entry(HIMAX_PROC_DIAG_FILE, himax_touch_proc_dir);
-	remove_proc_entry(HIMAX_PROC_RESET_FILE, himax_touch_proc_dir);
-	remove_proc_entry(HIMAX_PROC_LAYOUT_FILE, himax_touch_proc_dir);
-	remove_proc_entry(HIMAX_PROC_INT_EN_FILE, himax_touch_proc_dir);
-	remove_proc_entry(HIMAX_PROC_ATTN_FILE, himax_touch_proc_dir);
-	remove_proc_entry(HIMAX_PROC_VENDOR_FILE, himax_touch_proc_dir);
-	remove_proc_entry(HIMAX_PROC_DEBUG_LEVEL_FILE, himax_touch_proc_dir);
-}
-
 int himax_debug_init(void)
 {
 	struct himax_ts_data *ts = private_ts;
@@ -2699,8 +2666,6 @@ err_alloc_debug_data_fail:
 int himax_debug_remove(void)
 {
 	struct himax_ts_data *ts = private_ts;
-
-	himax_touch_proc_deinit();
 
 	cancel_delayed_work_sync(&ts->himax_diag_delay_wrok);
 	destroy_workqueue(ts->himax_diag_wq);
