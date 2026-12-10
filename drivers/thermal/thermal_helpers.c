@@ -192,8 +192,15 @@ void thermal_cdev_update(struct thermal_cooling_device *cdev)
 	trace_cdev_update_start(cdev);
 	if (!cdev->ops->set_cur_state(cdev, current_target))
 		thermal_cooling_device_stats_update(cdev, current_target);
-	if (cdev->ops->set_min_state)
-		cdev->ops->set_min_state(cdev, min_target);
+	if (cdev->ops->set_min_state) {
+		int ret = 0;
+
+		/* An absent floor request allows the lowest frequency. */
+		if (min_target == ULONG_MAX)
+			ret = cdev->ops->get_max_state(cdev, &min_target);
+		if (!ret)
+			cdev->ops->set_min_state(cdev, min_target);
+	}
 
 	cdev->updated = true;
 	mutex_unlock(&cdev->lock);
