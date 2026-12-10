@@ -212,7 +212,30 @@ static struct kobj_attribute _name##_attr =				\
 	__ATTR(_name, 0644, _name##_show, _name##_store)
 
 SB_ATTR_BOOL(sbalance_enabled);
-SB_ATTR_RW(sb_poll_ms);
+
+static ssize_t sb_poll_ms_show(struct kobject *kobj,
+			       struct kobj_attribute *attr, char *buf)
+{
+	return sysfs_emit(buf, "%u\n", READ_ONCE(sb_poll_ms));
+}
+
+static ssize_t sb_poll_ms_store(struct kobject *kobj,
+				struct kobj_attribute *attr,
+				const char *buf, size_t count)
+{
+	u32 ms;
+
+	if (kstrtou32(buf, 0, &ms))
+		return -EINVAL;
+	if (!ms || ms > UINT_MAX / IDLE_POLL_MULT)
+		return -ERANGE;
+
+	WRITE_ONCE(sb_poll_ms, ms);
+	return count;
+}
+static struct kobj_attribute sb_poll_ms_attr =
+	__ATTR(sb_poll_ms, 0644, sb_poll_ms_show, sb_poll_ms_store);
+
 SB_ATTR_RW(sb_thresh);
 SB_ATTR_RW(sb_cooldown_ms);
 SB_ATTR_RW(sb_per_irq_min);
