@@ -313,3 +313,31 @@
 &mdss_dp_pll {
 	status = "disabled";
 };
+
+&thermal_zones {
+	quiet-therm-step {
+		cooling-maps {
+			skin_cpu4 {
+				/* The SDM636 gold cluster reaches 1747200 kHz at state 1. */
+				cooling-device = <&CPU4 THERMAL_NO_LIMIT 1>;
+			};
+		};
+	};
+
+	/* X00TD has four GPU frequency states. */
+	mpm-lowf {
+		cooling-maps {
+			gpu_vdd_cdev {
+				cooling-device = <&msm_gpu 0 0>;
+			};
+		};
+	};
+
+	camera-lowf {
+		cooling-maps {
+			gpu_vdd_cdev {
+				cooling-device = <&msm_gpu 0 0>;
+			};
+		};
+	};
+};
