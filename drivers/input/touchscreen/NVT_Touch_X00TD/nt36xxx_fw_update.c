@@ -841,34 +841,35 @@ int32_t Update_Firmware(void)
 	// Step 1 : initial bootloader
 	ret = Init_BootLoader();
 	if (ret) {
-		return ret;
+		goto out_reset;
 	}
 
 	// Step 2 : Resume PD
 	ret = Resume_PD();
 	if (ret) {
-		return ret;
+		goto out_reset;
 	}
 
 	// Step 3 : Erase
 	ret = Erase_Flash();
 	if (ret) {
-		return ret;
+		goto out_reset;
 	}
 
 	// Step 4 : Program
 	ret = Write_Flash();
 	if (ret) {
-		return ret;
+		goto out_reset;
 	}
 
 	// Step 5 : Verify
 	ret = Verify_Flash();
 	if (ret) {
-		return ret;
+		goto out_reset;
 	}
 
 	//Step 6 : Bootloader Reset
+out_reset:
 	nvt_bootloader_reset();
 	nvt_check_fw_reset_state(RESET_STATE_INIT);
 
@@ -982,6 +983,8 @@ return:
 void Boot_Update_Firmware(struct work_struct *work)
 {
 	int32_t ret = 0;
+	u8 current_fw_ver;
+	u8 image_fw_ver;
 
 	char firmware_name[256] = "";
 // Huaqin add for nvt_tp check function. by zhengwu.lu. at 2018/03/01  start
@@ -1005,6 +1008,13 @@ void Boot_Update_Firmware(struct work_struct *work)
 	}
 
 	mutex_lock(&ts->lock);
+	current_fw_ver = ts->fw_ver;
+	image_fw_ver = fw_entry->data[FW_BIN_VER_OFFSET];
+	if (current_fw_ver > image_fw_ver) {
+		NVT_LOG("skip older firmware image: IC=0x%02X image=0x%02X\n",
+			current_fw_ver, image_fw_ver);
+		goto out;
+	}
 // Huaqin add for esd check function. by zhengwu.lu. at 2018/2/28  start
 #if NVT_TOUCH_ESD_PROTECT
 		nvt_esd_check_enable(false);
@@ -1040,6 +1050,7 @@ void Boot_Update_Firmware(struct work_struct *work)
 // Huaqin add for when fw error resolution  by zhengwu.lu. at 2018/03/27 For Platform end
 	}
 
+out:
 	mutex_unlock(&ts->lock);
 
 	update_firmware_release();
