@@ -5399,11 +5399,20 @@ static int msm_asoc_machine_probe(struct platform_device *pdev)
 	 * entry is not found in DT file as some targets do not support
 	 * US-Euro detection
 	 */
-	pdata->us_euro_gpio = of_get_named_gpio(pdev->dev.of_node,
-				"qcom,us-euro-gpios", 0);
-	if (!gpio_is_valid(pdata->us_euro_gpio))
-		pdata->us_euro_gpio_p = of_parse_phandle(pdev->dev.of_node,
+	pdata->us_euro_gpio = -EINVAL;
+	pdata->us_euro_gpio_p = of_parse_phandle(pdev->dev.of_node,
 					"qcom,us-euro-gpios", 0);
+	if (pdata->us_euro_gpio_p &&
+	    of_property_read_bool(pdata->us_euro_gpio_p, "gpio-controller")) {
+		of_node_put(pdata->us_euro_gpio_p);
+		pdata->us_euro_gpio_p = NULL;
+		pdata->us_euro_gpio = of_get_named_gpio(pdev->dev.of_node,
+						"qcom,us-euro-gpios", 0);
+		if (pdata->us_euro_gpio < 0) {
+			ret = pdata->us_euro_gpio;
+			goto err;
+		}
+	}
 	if (!gpio_is_valid(pdata->us_euro_gpio) && (!pdata->us_euro_gpio_p)) {
 		dev_dbg(&pdev->dev, "property %s not detected in node %s",
 			"qcom,us-euro-gpios", pdev->dev.of_node->full_name);
