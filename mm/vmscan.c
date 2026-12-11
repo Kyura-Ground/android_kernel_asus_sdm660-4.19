@@ -2639,9 +2639,9 @@ static int get_swappiness(struct lruvec *lruvec, struct scan_control *sc)
 	struct mem_cgroup *memcg = lruvec_memcg(lruvec);
 
 	if (mem_cgroup_get_nr_swap_pages(memcg) <= 0) {
-		count_vm_event(current_is_kswapd() ? LRU_KSWAPD_SWAP_FULL:
+		count_vm_event(current_is_kswapd() ? LRU_KSWAPD_SWAP_FULL :
 						     LRU_DIRECT_SWAP_FULL);
- 		return 0;
+		return 0;
 	}
 
 	return mem_cgroup_swappiness(memcg);
@@ -2731,10 +2731,10 @@ void lru_gen_del_mm(struct mm_struct *mm)
 			continue;
 
 		/* where the current iteration continues after */
- 		if (lruvec->mm_state.head == &mm->lru_gen.list)
- 			lruvec->mm_state.head = lruvec->mm_state.head->prev;
+		if (lruvec->mm_state.head == &mm->lru_gen.list)
+			lruvec->mm_state.head = lruvec->mm_state.head->prev;
 
- 		/* where the last iteration ended before */
+		/* where the last iteration ended before */
 
 		if (lruvec->mm_state.tail == &mm->lru_gen.list)
 			lruvec->mm_state.tail = lruvec->mm_state.tail->next;
@@ -2764,8 +2764,8 @@ void lru_gen_migrate_mm(struct mm_struct *mm)
 		return;
 
 	/* migration can happen before addition */
- 	if (!mm->lru_gen.memcg)
- 		return;
+	if (!mm->lru_gen.memcg)
+		return;
 
 	rcu_read_lock();
 	memcg = mem_cgroup_from_task(task);
@@ -2929,13 +2929,13 @@ static bool iterate_mm_list(struct lruvec *lruvec, struct lru_gen_mm_walk *walk,
 
 	/*
 	 * mm_state->seq is incremented after each iteration of mm_list. There
- 	 * are three interesting cases for this page table walker:
- 	 * 1. It tries to start a new iteration with a stale max_seq: there is
- 	 *    nothing left to do.
- 	 * 2. It started the next iteration: it needs to reset the Bloom filter
- 	 *    so that a fresh set of PTE tables can be recorded.
- 	 * 3. It ended the current iteration: it needs to reset the mm stats
- 	 *    counters and tell its caller to increment max_seq.
+	 * are three interesting cases for this page table walker:
+	 * 1. It tries to start a new iteration with a stale max_seq: there is
+	 *    nothing left to do.
+	 * 2. It started the next iteration: it needs to reset the Bloom filter
+	 *    so that a fresh set of PTE tables can be recorded.
+	 * 3. It ended the current iteration: it needs to reset the mm stats
+	 *    counters and tell its caller to increment max_seq.
 	 */
 	if (*iter)
 		mmput_async(*iter);
@@ -2950,7 +2950,7 @@ static bool iterate_mm_list(struct lruvec *lruvec, struct lru_gen_mm_walk *walk,
 		goto done;
 
 	if (!mm_state->head)
- 		mm_state->head = &mm_list->fifo;
+		mm_state->head = &mm_list->fifo;
 
 	if (mm_state->head == &mm_list->fifo)
 		first = true;
@@ -2958,14 +2958,14 @@ static bool iterate_mm_list(struct lruvec *lruvec, struct lru_gen_mm_walk *walk,
 	do {
 		mm_state->head = mm_state->head->next;
 		if (mm_state->head == &mm_list->fifo) {
- 			WRITE_ONCE(mm_state->seq, mm_state->seq + 1);
- 			last = true;
- 			break;
- 		}
+			WRITE_ONCE(mm_state->seq, mm_state->seq + 1);
+			last = true;
+			break;
+		}
 
 		/* full scan for those added after the last iteration */
 		if (!mm_state->tail || mm_state->tail == mm_state->head) {
- 			mm_state->tail = mm_state->head->next;
+			mm_state->tail = mm_state->head->next;
 			walk->force_scan = true;
 		}
 
@@ -3002,8 +3002,8 @@ static bool iterate_mm_list_nowalk(struct lruvec *lruvec, unsigned long max_seq)
 	VM_WARN_ON_ONCE(mm_state->seq + 1 < max_seq);
 
 	if (max_seq > mm_state->seq) {
- 		mm_state->head = NULL;
- 		mm_state->tail = NULL;
+		mm_state->head = NULL;
+		mm_state->tail = NULL;
 
 		WRITE_ONCE(mm_state->seq, mm_state->seq + 1);
 		reset_mm_stats(lruvec, NULL, true);
@@ -3203,7 +3203,7 @@ static void reset_batch_size(struct lruvec *lruvec, struct lru_gen_mm_walk *walk
 
 		if (lru_gen_is_active(lruvec, gen))
 			lru += LRU_ACTIVE;
-		__update_lru_size(lruvec, lru, zone, delta);
+		update_lru_size(lruvec, lru, zone, delta);
 	}
 }
 
@@ -3610,10 +3610,6 @@ restart:
 
 		walk_pmd_range(&val, addr, next, walk);
 
-		/* A racy check to curtail the waiting time. */
-		if (wq_has_sleeper(&priv->lruvec->mm_state.wait))
-			return 1;
-
 		if (need_resched() || priv->batched >= MAX_LRU_BATCH) {
 			end = (addr | ~PUD_MASK) + 1;
 			goto done;
@@ -3836,8 +3832,8 @@ restart:
 			if (!delta)
 				continue;
 
-			__update_lru_size(lruvec, lru, zone, delta);
-			__update_lru_size(lruvec, lru + LRU_ACTIVE, zone, -delta);
+			update_lru_size(lruvec, lru, zone, delta);
+			update_lru_size(lruvec, lru + LRU_ACTIVE, zone, -delta);
 		}
 	}
 
@@ -3894,12 +3890,11 @@ static bool try_to_inc_max_seq(struct lruvec *lruvec, unsigned long max_seq,
 		if (mm)
 			walk_mm(lruvec, mm, walk);
 
+		cond_resched();
 	} while (mm);
-
-	clear_mm_walk();
 done:
 	if (success)
- 		inc_max_seq(lruvec, can_swap, force_scan);
+		inc_max_seq(lruvec, can_swap, force_scan);
 
 	return success;
 }
@@ -7065,7 +7060,7 @@ static int __init kswapd_init(void)
 
 	swap_setup();
 	for_each_node_state(nid, N_MEMORY)
- 		kswapd_run(nid);
+		kswapd_run(nid);
 	ret = cpuhp_setup_state_nocalls(CPUHP_AP_ONLINE_DYN,
 					"mm/vmscan:online", kswapd_cpu_online,
 					NULL);

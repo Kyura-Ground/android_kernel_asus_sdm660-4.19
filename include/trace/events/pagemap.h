@@ -34,7 +34,7 @@ TRACE_EVENT(mm_lru_insertion,
 	TP_STRUCT__entry(
 		__field(struct page *,	page	)
 		__field(unsigned long,	pfn	)
-		__field(enum lru_list,	lru	)
+		__field(enum lru_list,	lru)
 		__field(unsigned long,	flags	)
 	),
 

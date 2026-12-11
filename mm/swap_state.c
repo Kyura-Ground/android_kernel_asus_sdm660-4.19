@@ -141,11 +141,10 @@ int add_to_swap_cache(struct page *page, swp_entry_t entry, gfp_t gfp,
 			old = xas_load(&xas);
 			if (shadowp && !i)
 				*shadowp = old;
-			if (xa_is_value(old)) {
+			if (xa_is_value(old))
 				nr_shadows++;
-			} else {
+			else
 				VM_BUG_ON_PAGE(old, page);
-			}
 			set_page_private(page + i, entry.val + i);
 			xas_store(&xas, page + i);
 			xas_next(&xas);
@@ -154,7 +153,7 @@ int add_to_swap_cache(struct page *page, swp_entry_t entry, gfp_t gfp,
 		address_space->nrpages += nr;
 		__mod_node_page_state(page_pgdat(page), NR_FILE_PAGES, nr);
 		ADD_CACHE_INFO(add_total, nr);
-	unlock:
+unlock:
 		xas_unlock_irq(&xas);
 	} while (xas_nomem(&xas, gfp));
 
