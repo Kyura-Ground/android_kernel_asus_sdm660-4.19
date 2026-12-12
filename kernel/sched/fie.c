@@ -738,11 +738,36 @@ static struct notifier_block fie_reboot_nb = {
 	.priority = INT_MAX
 };
 
+static bool __init fie_has_amu(void)
+{
+#ifdef CONFIG_ARM64_AMU_EXTN
+	return this_cpu_has_cap(ARM64_HAS_AMU_EXTN);
+#else
+	return false;
+#endif
+}
+
 static int __init fie_init(void)
 {
+	/*
+	 * The PMU fallback needs a per-CPU perf event. Android SELinux
+	 * deliberately denies those CPU events after policy load, so using it
+	 * for frequency invariance can make CPU hotplug fail during resume.
+	 * Devices without AMU already receive frequency scale updates from
+	 * their cpufreq driver and must leave FIE disabled.
+	 */
+	if (!fie_has_amu()) {
+		pr_info("FIE: AMU unavailable, using cpufreq frequency scale\n");
+		return 0;
+	}
+
 	cpuhp_state = cpuhp_setup_state(CPUHP_AP_ONLINE_DYN, "fie",
 					fie_cpuhp_up, fie_cpuhp_down);
-	BUG_ON(cpuhp_state <= 0);
+	if (cpuhp_state <= 0) {
+		pr_err("FIE: failed to register CPU hotplug state: %d\n",
+		       cpuhp_state);
+		return cpuhp_state;
+	}
 
 	calc_cntpct_arith();
 
