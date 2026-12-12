@@ -1236,6 +1236,8 @@ static int anon_vma_compatible(struct vm_area_struct *a, struct vm_area_struct *
  * is being set up, that automatically means that it will be a singleton
  * acceptable for merging, so we can do all of this optimistically. But
  * we do that READ_ONCE() to make sure that we never re-load the pointer.
+ * The load's address dependency with accesses to anon_vma fields pairs
+ * with the release store in __anon_vma_prepare().
  *
  * IOW: that the "list_is_singular()" test on the anon_vma_chain only
  * matters for the 'stable anon_vma' case (ie the thing we want to avoid
