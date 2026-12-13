@@ -259,6 +259,11 @@
 	};
 };
 
+/* The panel and touchscreen use PM660L LCDB for bias. */
+&pm660a_labibb {
+	status = "disabled";
+};
+
 &pm660l_wled {
 	qcom,led-strings-list = [00 01];
 	qcom,enabled-strings = [00 01];
