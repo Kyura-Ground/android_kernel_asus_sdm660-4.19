@@ -195,6 +195,10 @@
 	};
 };
 
+&smb138x {
+	status = "disabled";
+};
+
 &i2c_7 {
 	/* for P/L Sensor */
 	status = "okay";
