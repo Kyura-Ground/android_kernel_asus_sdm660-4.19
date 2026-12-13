@@ -337,7 +337,7 @@
 			/* ФИКС: Переключаем в режим LCD для IPS-экрана */
 			qcom,qpnp-labibb-mode = "lcd";
 
-			status = "disabled";
+			status = "okay";
 
 			ibb_regulator: qcom,ibb@dc00 {
 				reg = <0xdc00 0x100>;
