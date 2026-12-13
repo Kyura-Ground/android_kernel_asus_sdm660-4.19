@@ -2690,6 +2690,9 @@ static int check_stack_write_fixed_off(struct bpf_verifier_env *env,
 	return 0;
 }
 
+static int update_stack_depth(struct bpf_verifier_env *env,
+			      const struct bpf_func_state *func, int off);
+
 /* Write the stack: 'stack[ptr_regno + off] = value_regno'. 'ptr_regno' is
  * known to contain a variable offset.
  * This function checks whether the write is permitted and conservatively
@@ -2796,7 +2799,7 @@ static int check_stack_write_var_off(struct bpf_verifier_env *env,
 		if (err)
 			return err;
 	}
-	return 0;
+	return update_stack_depth(env, state, min_off);
 }
 
 /* When register 'dst_regno' is assigned some values from stack[min_off,

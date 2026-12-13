@@ -70,6 +70,7 @@ struct bpf_test {
 	int fixup_cgroup_storage[MAX_FIXUPS];
 	const char *errstr;
 	const char *errstr_unpriv;
+	const char *log_expect;
 	uint32_t retval, retval_unpriv;
 	enum {
 		UNDEF,
@@ -8927,6 +8928,22 @@ static struct bpf_test tests[] = {
 		.prog_type = BPF_PROG_TYPE_LWT_IN,
 	},
 	{
+		"variable-offset stack write updates stack depth",
+		.insns = {
+			BPF_LDX_MEM(BPF_W, BPF_REG_2, BPF_REG_1, 0),
+			BPF_ALU64_IMM(BPF_AND, BPF_REG_2, 8),
+			BPF_ALU64_IMM(BPF_SUB, BPF_REG_2, 16),
+			BPF_ALU64_REG(BPF_ADD, BPF_REG_2, BPF_REG_10),
+			BPF_MOV64_IMM(BPF_REG_0, 0),
+			BPF_STX_MEM(BPF_DW, BPF_REG_2, BPF_REG_0, 0),
+			BPF_EXIT_INSN(),
+		},
+		.result = ACCEPT,
+		.result_unpriv = REJECT,
+		.errstr_unpriv = "R2 variable stack access prohibited for !root",
+		.log_expect = "stack depth 16",
+	},
+	{
 		"indirect variable-offset stack access, ok",
 		.insns = {
 		/* Fill the top 16 bytes of the stack. */
@@ -13518,6 +13535,8 @@ static void do_test_single(struct bpf_test *test, bool unpriv,
 		attr.log_level = 2;
 	else
 		attr.log_level = 4;
+	if (test->log_expect)
+		attr.log_level = 4;
 	attr.prog_flags = pflags;
 
 	fd_prog = bpf_load_program_xattr(&attr, bpf_vlog, sizeof(bpf_vlog));
@@ -13533,6 +13552,11 @@ static void do_test_single(struct bpf_test *test, bool unpriv,
 		if (fd_prog < 0) {
 			printf("FAIL\nFailed to load prog '%s'!\n",
 			       strerror(errno));
+			goto fail_log;
+		}
+		if (test->log_expect && !strstr(bpf_vlog, test->log_expect)) {
+			printf("FAIL\nExpected verifier log to contain '%s'\n",
+			       test->log_expect);
 			goto fail_log;
 		}
 #ifndef CONFIG_HAVE_EFFICIENT_UNALIGNED_ACCESS
