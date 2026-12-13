@@ -390,13 +390,18 @@ void exit_tasks_rcu_start(void)
 	preempt_enable();
 }
 
-/* Do the srcu_read_unlock() for the above synchronize_srcu().  */
-void exit_tasks_rcu_finish(void)
+/* Drop the SRCU read lock taken by exit_tasks_rcu_start(). */
+void exit_tasks_rcu_stop(void)
 {
-
 	preempt_disable();
 	__srcu_read_unlock(&tasks_rcu_exit_srcu, current->rcu_tasks_idx);
 	preempt_enable();
+}
+
+/* Finish the SRCU read-side section started by exit_tasks_rcu_start(). */
+void exit_tasks_rcu_finish(void)
+{
+	exit_tasks_rcu_stop();
 }
 
 #endif /* #ifdef CONFIG_TASKS_RCU */

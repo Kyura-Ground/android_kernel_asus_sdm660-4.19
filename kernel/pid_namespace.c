@@ -250,7 +250,14 @@ void zap_pid_ns_processes(struct pid_namespace *pid_ns)
 		set_current_state(TASK_INTERRUPTIBLE);
 		if (pid_ns->pid_allocated == init_pids)
 			break;
+		/*
+		 * Drop tasks_rcu_exit_srcu while sleeping, or this reaper can
+		 * deadlock with a parent waiting in synchronize_rcu_tasks().
+		 * This task cannot be reaped concurrently in this loop.
+		 */
+		exit_tasks_rcu_stop();
 		schedule();
+		exit_tasks_rcu_start();
 	}
 	__set_current_state(TASK_RUNNING);
 
