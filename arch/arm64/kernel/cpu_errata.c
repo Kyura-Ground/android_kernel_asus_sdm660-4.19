@@ -596,6 +596,7 @@ multi_entry_cap_cpu_enable(const struct arm64_cpu_capabilities *entry)
 static const struct midr_range spectre_v2_safe_list[] = {
 	MIDR_ALL_VERSIONS(MIDR_CORTEX_A35),
 	MIDR_ALL_VERSIONS(MIDR_CORTEX_A53),
+	MIDR_ALL_VERSIONS(MIDR_KRYO2XX_SILVER),
 	MIDR_ALL_VERSIONS(MIDR_CORTEX_A55),
 	{ /* sentinel */ }
 };
