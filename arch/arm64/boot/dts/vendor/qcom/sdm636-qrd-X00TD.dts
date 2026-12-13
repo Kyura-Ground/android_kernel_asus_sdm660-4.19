@@ -190,6 +190,9 @@
 /*Huaqin add sar sensors sx9310 by chenyijun5 at 2018/02/07 end*/
 &i2c_4 {
 	status = "okay";
+	synaptics_dsx@70 {
+		status = "disabled";
+	};
 };
 
 &i2c_7 {
