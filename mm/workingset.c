@@ -269,7 +269,8 @@ void lru_gen_refault(struct page *page, void *shadow)
 		goto unlock;
 
 	lruvec = mem_cgroup_lruvec(pgdat, memcg);
-	mod_lruvec_state(lruvec, WORKINGSET_REFAULT, delta);
+	if (type == LRU_GEN_FILE)
+		mod_lruvec_state(lruvec, WORKINGSET_REFAULT, delta);
 	lrugen = &lruvec->lrugen;
 	min_seq = READ_ONCE(lrugen->min_seq[type]);
 	if ((token >> LRU_REFS_WIDTH) !=
