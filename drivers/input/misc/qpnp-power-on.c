@@ -2263,6 +2263,10 @@ static int qpnp_pon_read_hardware_info(struct qpnp_pon *pon, bool sys_reset)
 		}
 		poff_sts = buf[0] | (u16)(buf[1] << 8);
 	}
+	dev_info(dev, "PMIC@SID%d raw reason masks: PON=0x%02X, POFF=0x%04X (offset=%d)\n",
+		 to_spmi_device(dev->parent)->usid, pon_sts,
+		 (unsigned int)poff_sts,
+		 reason_index_offset);
 	index = ffs(poff_sts) - 1 + reason_index_offset;
 	if (index >= ARRAY_SIZE(qpnp_poff_reason) || index < 0 ||
 					index < reason_index_offset) {
