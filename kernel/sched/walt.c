@@ -41,7 +41,7 @@ u64 sched_ktime_clock(void)
 {
 	if (unlikely(sched_ktime_suspended))
 		return ktime_to_ns(ktime_last);
-	return ktime_get_ns();
+	return ktime_get_mono_fast_ns();
 }
 
 static void sched_resume(void)
@@ -51,7 +51,7 @@ static void sched_resume(void)
 
 static int sched_suspend(void)
 {
-	ktime_last = ktime_get();
+	ktime_last = ns_to_ktime(ktime_get_mono_fast_ns());
 	sched_ktime_suspended = true;
 	return 0;
 }
