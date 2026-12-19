@@ -762,6 +762,10 @@ static irqreturn_t wdog_bark_handler(int irq, void *dev_id)
 	if (wdog_dd->do_ipi_ping)
 		dump_cpu_alive_mask(wdog_dd);
 
+	/* Preserve the bark log when panic handling keeps a watchdog reset path. */
+	if (IS_ENABLED(CONFIG_MACH_ASUS_X00TD) && panic_timeout != 0)
+		panic("Watchdog bark");
+
 	msm_trigger_wdog_bite();
 	return IRQ_HANDLED;
 }
