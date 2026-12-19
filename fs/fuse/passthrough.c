@@ -250,6 +250,8 @@ int fuse_passthrough_open(struct fuse_dev *fud, u32 lower_fd)
 	fuse_passthrough_release(passthrough);
 	kfree(passthrough);
 
+	return res;
+
 err_free_file:
 	fput(passthrough_filp);
 
