@@ -352,7 +352,7 @@ static bool build_perf_domains(const struct cpumask *cpu_map)
 	 * CPUs in the system. For example, all big CPUs are
 	 * hotplugged out on a b.L system. We want EAS enabled
 	 * all the time to get both power and perf benefits. Apply
-	 * this policy when WALT is enabled.
+	 * this policy when PELT drives utilization.
 	 */
 #ifndef CONFIG_SCHED_WALT
 	if (!per_cpu(sd_asym_cpucapacity, cpu)) {
