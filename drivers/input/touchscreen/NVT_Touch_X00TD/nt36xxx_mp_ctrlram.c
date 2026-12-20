@@ -16,6 +16,7 @@
  *
  */
 
+#include <linux/kernel.h>
 #include <linux/proc_fs.h>
 #include <linux/seq_file.h>
 #include <linux/delay.h>
@@ -1790,13 +1791,14 @@ return:
 void nvt_mp_parse_ain(struct device_node *np, const char *name, uint8_t *array, int32_t size)
 {
 	struct property *data;
-	int32_t len, ret;
+	int32_t len = 0, ret;
 	int32_t tmp[40];
 	int32_t i;
 
 	data = of_find_property(np, name, &len);
 	len /= sizeof(u32);
-	if ((!data) || (!len) || (len != size)) {
+	if (!data || len <= 0 || len != size ||
+	    len > (int32_t)ARRAY_SIZE(tmp)) {
 		NVT_ERR("error find %s. len=%d\n", name, len);
 	} else {
 		NVT_LOG("%s. len=%d\n", name, len);
@@ -1851,18 +1853,18 @@ void nvt_mp_parse_array(struct device_node *np, const char *name, int32_t *array
 		int32_t size)
 {
 	struct property *data;
-	int32_t len, ret;
+	int32_t len = 0, ret;
 #if NVT_DEBUG
 	int32_t i, j, iArrayIndex = 0;
 #endif
 
 	data = of_find_property(np, name, &len);
 	len /= sizeof(u32);
-	if ((!data) || (!len) || (len < size)) {
+	if (!data || size <= 0 || len < size) {
 		NVT_ERR("error find %s. len=%d\n", name, len);
 	} else {
 		NVT_LOG("%s. len=%d\n", name, len);
-		ret = of_property_read_u32_array(np, name, array, len);
+		ret = of_property_read_u32_array(np, name, array, size);
 		if (ret) {
 			NVT_ERR("error reading %s. ret=%d\n", name, ret);
 			return;
