@@ -861,12 +861,11 @@ static int qpnp_lcdb_enable(struct qpnp_lcdb *lcdb)
 	}
 
 	/* poll for vreg_ok */
-	timeout = 10;
 	delay = lcdb->bst.soft_start_us + lcdb->ldo.soft_start_us +
 					lcdb->ncp.soft_start_us;
 	delay += lcdb->bst.vreg_ok_dbc_us + lcdb->ldo.vreg_ok_dbc_us +
 					lcdb->ncp.vreg_ok_dbc_us;
-	while (timeout--) {
+	for (timeout = 10; timeout > 0; timeout--) {
 		rc = qpnp_lcdb_read(lcdb, lcdb->base + INT_RT_STATUS_REG,
 								&val, 1);
 		if (rc < 0) {
