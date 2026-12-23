@@ -736,28 +736,24 @@ static int msm_rpm_flush_requests(bool print)
 		if (!s->valid)
 			continue;
 
+		/* Leave excess votes pending without overrunning the ACK buffer. */
+		if (count >= MAX_WAIT_ON_ACK) {
+			pr_err("More than %d sleep requests are buffered\n",
+			       MAX_WAIT_ON_ACK);
+			return -ENOSPC;
+		}
+
 		set_msg_id(s->buf, msm_rpm_get_next_msg_id());
 
 		ret = msm_rpm_trysend_smd_buffer(s->buf, get_buf_len(s->buf));
-
-		WARN_ON(ret != 0);
+		if (ret) {
+			pr_err_ratelimited("Failed to send sleep request: %d\n", ret);
+			return ret;
+		}
 		trace_rpm_smd_send_sleep_set(get_msg_id(s->buf), type, id);
 
 		s->valid = false;
 		count++;
-
-		/*
-		 * RPM acks need to be handled here if we have sent 24
-		 * messages such that we do not overrun SMD buffer. Since
-		 * we expect only sleep sets at this point (RPM PC would be
-		 * disallowed if we had pending active requests), we need not
-		 * process these sleep set acks.
-		 */
-		if (count >= MAX_WAIT_ON_ACK) {
-			pr_err("Error: more than %d requests are buffered\n",
-							MAX_WAIT_ON_ACK);
-			return -ENOSPC;
-		}
 	}
 	return 0;
 }
