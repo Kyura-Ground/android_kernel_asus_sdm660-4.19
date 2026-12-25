@@ -27,6 +27,7 @@
 #include <linux/delay.h>
 #include <linux/gfp.h>
 #include <linux/oom.h>
+#include <linux/shrinker.h>
 #include <linux/sched/debug.h>
 #include <linux/smpboot.h>
 #include <linux/sched/isolation.h>
@@ -817,6 +818,10 @@ static void rcu_preempt_check_callbacks(void)
  * @head: structure to be used for queueing the RCU updates.
  * @func: actual callback function to be invoked after the grace period
  *
+ * With CONFIG_RCU_LAZY, offloaded CPUs can batch callbacks for up to
+ * one second before starting a grace period. Use call_rcu_hurry() for
+ * callbacks that unblock other work.
+ *
  * The callback function will be invoked some time after a full grace
  * period elapses, in other words after all pre-existing RCU read-side
  * critical sections have completed.  However, the callback function
@@ -846,9 +851,18 @@ static void rcu_preempt_check_callbacks(void)
  */
 void call_rcu(struct rcu_head *head, rcu_callback_t func)
 {
-	__call_rcu(head, func, rcu_state_p, -1, 0);
+	__call_rcu(head, func, rcu_state_p, -1, IS_ENABLED(CONFIG_RCU_LAZY));
 }
 EXPORT_SYMBOL_GPL(call_rcu);
+
+#ifdef CONFIG_RCU_LAZY
+/* Publish pending callbacks before this one without waiting for the timer. */
+void call_rcu_hurry(struct rcu_head *head, rcu_callback_t func)
+{
+	__call_rcu(head, func, rcu_state_p, -1, false);
+}
+EXPORT_SYMBOL_GPL(call_rcu_hurry);
+#endif
 
 /**
  * synchronize_rcu - wait until a grace period has elapsed.
@@ -2088,6 +2102,106 @@ static bool rcu_nocb_cpu_needs_barrier(struct rcu_state *rsp, int cpu)
 	return !!ret;
 }
 
+/* Publish a counted chain to the leader without changing callback order. */
+static bool nocb_append(struct rcu_data *rdp, struct rcu_head *head,
+			struct rcu_head **tail)
+{
+	struct rcu_head **old_tail = xchg(&rdp->nocb_tail, tail);
+
+	WRITE_ONCE(*old_tail, head);
+	smp_mb(); /* Publish the chain before testing nocb_leader_sleep. */
+	return old_tail == &rdp->nocb_head;
+}
+
+#ifdef CONFIG_RCU_LAZY
+/*
+ * The 4.19 leader takes nocb_head directly. Keep a separate FIFO until
+ * publication so normal deferred wakeups cannot consume or rearm its timer.
+ * All preempt-RCU producers, including remote barriers, take nocb_lock
+ * through publication. The leader still detaches the list with xchg().
+ */
+static unsigned long nocb_flush_lazy(struct rcu_data *rdp)
+{
+	struct rcu_cblist *list = &rdp->nocb_lazy;
+	unsigned long flags, count;
+
+	raw_spin_lock_irqsave(&rdp->nocb_lock, flags);
+	count = list->len;
+	if (!count) {
+		raw_spin_unlock_irqrestore(&rdp->nocb_lock, flags);
+		return 0;
+	}
+	del_timer(&rdp->nocb_lazy_timer);
+	nocb_append(rdp, list->head, list->tail);
+	rcu_cblist_init(list);
+	/* The forced wake also cancels any ordinary deferred wakeup. */
+	WRITE_ONCE(rdp->nocb_defer_wakeup, RCU_NOCB_WAKE_NOT);
+	__wake_nocb_leader(rdp, true, flags);
+	return count;
+}
+
+static void nocb_lazy_timeout(struct timer_list *timer)
+{
+	struct rcu_data *rdp = from_timer(rdp, timer, nocb_lazy_timer);
+
+	nocb_flush_lazy(rdp);
+}
+
+static unsigned long lazy_rcu_shrink_count(struct shrinker *shrink,
+					   struct shrink_control *sc)
+{
+	unsigned long count = 0;
+	int cpu;
+
+	for_each_cpu(cpu, rcu_nocb_mask) {
+		struct rcu_data *rdp = per_cpu_ptr(rcu_state_p->rda, cpu);
+
+		count += READ_ONCE(rdp->nocb_lazy.len);
+	}
+	return count ? count : SHRINK_EMPTY;
+}
+
+static unsigned long lazy_rcu_shrink_scan(struct shrinker *shrink,
+					  struct shrink_control *sc)
+{
+	unsigned long count = 0;
+	int cpu;
+
+	for_each_cpu(cpu, rcu_nocb_mask) {
+		struct rcu_data *rdp = per_cpu_ptr(rcu_state_p->rda, cpu);
+
+		if (READ_ONCE(rdp->nocb_lazy.len))
+			count += nocb_flush_lazy(rdp);
+		if (count >= sc->nr_to_scan)
+			break;
+	}
+	return count ? count : SHRINK_STOP;
+}
+
+static struct shrinker lazy_rcu_shrinker = {
+	.count_objects = lazy_rcu_shrink_count,
+	.scan_objects = lazy_rcu_shrink_scan,
+	.seeks = DEFAULT_SEEKS,
+};
+
+static int __init rcu_lazy_init(void)
+{
+	if (!enable_rcu_lazy || rcu_nocb_poll ||
+	    !cpumask_available(rcu_nocb_mask) || cpumask_empty(rcu_nocb_mask)) {
+		WRITE_ONCE(enable_rcu_lazy, false);
+		return 0;
+	}
+	if (register_shrinker(&lazy_rcu_shrinker)) {
+		WRITE_ONCE(enable_rcu_lazy, false);
+		pr_warn("Disabling lazy callbacks without a shrinker\n");
+	} else {
+		pr_info("Lazy callbacks enabled on offloaded CPUs\n");
+	}
+	return 0;
+}
+late_initcall(rcu_lazy_init);
+#endif
+
 /*
  * Enqueue the specified string of rcu_head structures onto the specified
  * CPU's no-CBs lists.  The CPU is specified by rdp, the head of the
@@ -2100,19 +2214,46 @@ static void __call_rcu_nocb_enqueue(struct rcu_data *rdp,
 				    struct rcu_head *rhp,
 				    struct rcu_head **rhtp,
 				    int rhcount, int rhcount_lazy,
-				    unsigned long flags)
+				    unsigned long flags, bool lazy)
 {
 	int len;
-	struct rcu_head **old_rhpp;
+	bool was_empty;
 	struct task_struct *t;
 
-	/* Enqueue the callback on the nocb list and update counts. */
+	/* rcu_barrier() must see callbacks even while they are buffered. */
 	atomic_long_add(rhcount, &rdp->nocb_q_count);
-	/* rcu_barrier() relies on ->nocb_q_count add before xchg. */
-	old_rhpp = xchg(&rdp->nocb_tail, rhtp);
-	WRITE_ONCE(*old_rhpp, rhp);
 	atomic_long_add(rhcount_lazy, &rdp->nocb_q_count_lazy);
-	smp_mb__after_atomic(); /* Store *old_rhpp before _wake test. */
+#ifdef CONFIG_RCU_LAZY
+	if (rdp->rsp == rcu_state_p && READ_ONCE(enable_rcu_lazy) &&
+	    READ_ONCE(rdp->nocb_kthread)) {
+		struct rcu_cblist *list = &rdp->nocb_lazy;
+
+		lockdep_assert_irqs_disabled();
+		raw_spin_lock(&rdp->nocb_lock);
+		if (lazy && !rcu_gp_is_expedited() &&
+		    !READ_ONCE(rcu_lazy_suspended) && !rcu_nocb_poll &&
+		    !READ_ONCE(rdp->nocb_head) &&
+		    atomic_long_read(&rdp->nocb_q_count) < qhimark) {
+			/* Later lazy callbacks must not postpone the first. */
+			if (!list->head)
+				mod_timer(&rdp->nocb_lazy_timer, jiffies + HZ);
+			*list->tail = rhp;
+			list->tail = rhtp;
+			WRITE_ONCE(list->len, list->len + rhcount);
+			raw_spin_unlock(&rdp->nocb_lock);
+			return;
+		}
+		if (list->head) {
+			del_timer(&rdp->nocb_lazy_timer);
+			*list->tail = rhp;
+			rhp = list->head;
+			rcu_cblist_init(list);
+		}
+		was_empty = nocb_append(rdp, rhp, rhtp);
+		raw_spin_unlock(&rdp->nocb_lock);
+	} else
+#endif
+		was_empty = nocb_append(rdp, rhp, rhtp);
 
 	/* If we are not being polled and there is a kthread, awaken it ... */
 	t = READ_ONCE(rdp->nocb_kthread);
@@ -2122,7 +2263,7 @@ static void __call_rcu_nocb_enqueue(struct rcu_data *rdp,
 		return;
 	}
 	len = atomic_long_read(&rdp->nocb_q_count);
-	if (old_rhpp == &rdp->nocb_head) {
+	if (was_empty) {
 		if (!irqs_disabled_flags(flags)) {
 			/* ... if queue was empty ... */
 			wake_nocb_leader(rdp, false);
@@ -2162,13 +2303,14 @@ static void __call_rcu_nocb_enqueue(struct rcu_data *rdp,
 static bool __call_rcu_nocb(struct rcu_data *rdp, struct rcu_head *rhp,
 			    bool lazy, unsigned long flags)
 {
+	unsigned long offset = (unsigned long)rhp->func;
+	bool is_kfree = __is_kfree_rcu_offset(offset);
 
 	if (!rcu_is_nocb_cpu(rdp->cpu))
 		return false;
-	__call_rcu_nocb_enqueue(rdp, rhp, &rhp->next, 1, lazy, flags);
-	if (__is_kfree_rcu_offset((unsigned long)rhp->func))
-		trace_rcu_kfree_callback(rdp->rsp->name, rhp,
-					 (unsigned long)rhp->func,
+	__call_rcu_nocb_enqueue(rdp, rhp, &rhp->next, 1, is_kfree, flags, lazy);
+	if (is_kfree)
+		trace_rcu_kfree_callback(rdp->rsp->name, rhp, offset,
 					 -atomic_long_read(&rdp->nocb_q_count_lazy),
 					 -atomic_long_read(&rdp->nocb_q_count));
 	else
@@ -2203,7 +2345,8 @@ static bool __maybe_unused rcu_nocb_adopt_orphan_cbs(struct rcu_data *my_rdp,
 	__call_rcu_nocb_enqueue(my_rdp, rcu_segcblist_head(&rdp->cblist),
 				rcu_segcblist_tail(&rdp->cblist),
 				rcu_segcblist_n_cbs(&rdp->cblist),
-				rcu_segcblist_n_lazy_cbs(&rdp->cblist), flags);
+				rcu_segcblist_n_lazy_cbs(&rdp->cblist), flags,
+				false);
 	rcu_segcblist_init(&rdp->cblist);
 	rcu_segcblist_disable(&rdp->cblist);
 	return true;
@@ -2522,6 +2665,10 @@ static void __init rcu_boot_init_nocb_percpu_data(struct rcu_data *rdp)
 	rdp->nocb_follower_tail = &rdp->nocb_follower_head;
 	raw_spin_lock_init(&rdp->nocb_lock);
 	timer_setup(&rdp->nocb_timer, do_nocb_deferred_wakeup_timer, 0);
+#ifdef CONFIG_RCU_LAZY
+	rcu_cblist_init(&rdp->nocb_lazy);
+	timer_setup(&rdp->nocb_lazy_timer, nocb_lazy_timeout, 0);
+#endif
 }
 
 /*

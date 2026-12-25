@@ -111,6 +111,11 @@ RCU_STATE_INITIALIZER(rcu_sched, 's', call_rcu_sched);
 RCU_STATE_INITIALIZER(rcu_bh, 'b', call_rcu_bh);
 
 static struct rcu_state *const rcu_state_p;
+#ifdef CONFIG_RCU_LAZY
+static bool enable_rcu_lazy __read_mostly = true;
+module_param(enable_rcu_lazy, bool, 0444);
+static bool rcu_lazy_suspended __read_mostly;
+#endif
 LIST_HEAD(rcu_struct_flavors);
 
 /* Dump rcu_node combining tree at boot to verify correct setup. */
@@ -3029,11 +3034,13 @@ __call_rcu(struct rcu_head *head, rcu_callback_t func,
 		if (rcu_segcblist_empty(&rdp->cblist))
 			rcu_segcblist_init(&rdp->cblist);
 	}
+	/* Only kfree_rcu() counts as lazy on the non-offloaded list. */
+	lazy = __is_kfree_rcu_offset((unsigned long)func);
 	rcu_segcblist_enqueue(&rdp->cblist, head, lazy);
 	if (!lazy)
 		rcu_idle_count_callbacks_posted();
 
-	if (__is_kfree_rcu_offset((unsigned long)func))
+	if (lazy)
 		trace_rcu_kfree_callback(rsp->name, head, (unsigned long)func,
 					 rcu_segcblist_n_lazy_cbs(&rdp->cblist),
 					 rcu_segcblist_n_cbs(&rdp->cblist));
@@ -3730,6 +3737,10 @@ int rcutree_dead_cpu(unsigned int cpu)
 
 	for_each_rcu_flavor(rsp) {
 		rcu_cleanup_dead_cpu(cpu, rsp);
+#ifdef CONFIG_RCU_LAZY
+		if (rsp == rcu_state_p && rcu_is_nocb_cpu(cpu))
+			nocb_flush_lazy(per_cpu_ptr(rsp->rda, cpu));
+#endif
 		do_nocb_deferred_wakeup(per_cpu_ptr(rsp->rda, cpu));
 	}
 	return 0;
@@ -3897,9 +3908,19 @@ void rcutree_migrate_callbacks(int cpu)
 static int rcu_pm_notify(struct notifier_block *self,
 			 unsigned long action, void *hcpu)
 {
+#ifdef CONFIG_RCU_LAZY
+	int cpu;
+#endif
+
 	switch (action) {
 	case PM_HIBERNATION_PREPARE:
 	case PM_SUSPEND_PREPARE:
+#ifdef CONFIG_RCU_LAZY
+		WRITE_ONCE(rcu_lazy_suspended, true);
+		for_each_possible_cpu(cpu)
+			if (rcu_is_nocb_cpu(cpu))
+				nocb_flush_lazy(per_cpu_ptr(rcu_state_p->rda, cpu));
+#endif
 		if (nr_cpu_ids <= 256) /* Expediting bad for large systems. */
 			rcu_expedite_gp();
 		break;
@@ -3907,6 +3928,9 @@ static int rcu_pm_notify(struct notifier_block *self,
 	case PM_POST_SUSPEND:
 		if (nr_cpu_ids <= 256) /* Expediting bad for large systems. */
 			rcu_unexpedite_gp();
+#ifdef CONFIG_RCU_LAZY
+		WRITE_ONCE(rcu_lazy_suspended, false);
+#endif
 		break;
 	default:
 		break;

@@ -240,9 +240,13 @@ struct rcu_data {
 	struct rcu_head **nocb_follower_tail;
 	struct swait_queue_head nocb_wq; /* For nocb kthreads to sleep on. */
 	struct task_struct *nocb_kthread;
-	raw_spinlock_t nocb_lock;	/* Guard following pair of fields. */
+	raw_spinlock_t nocb_lock;	/* Protect wakeups and lazy callbacks. */
 	int nocb_defer_wakeup;		/* Defer wakeup of nocb_kthread. */
 	struct timer_list nocb_timer;	/* Enforce finite deferral. */
+#ifdef CONFIG_RCU_LAZY
+	struct rcu_cblist nocb_lazy;	/* Counted, awaiting publication. */
+	struct timer_list nocb_lazy_timer;
+#endif
 
 	/* The following fields are used by the leader, hence own cacheline. */
 	struct rcu_head *nocb_gp_head ____cacheline_internodealigned_in_smp;
@@ -481,6 +485,9 @@ static bool rcu_nocb_adopt_orphan_cbs(struct rcu_data *my_rdp,
 				      unsigned long flags);
 static int rcu_nocb_need_deferred_wakeup(struct rcu_data *rdp);
 static void do_nocb_deferred_wakeup(struct rcu_data *rdp);
+#ifdef CONFIG_RCU_LAZY
+static unsigned long nocb_flush_lazy(struct rcu_data *rdp);
+#endif
 static void rcu_boot_init_nocb_percpu_data(struct rcu_data *rdp);
 static void rcu_spawn_all_nocb_kthreads(int cpu);
 static void __init rcu_spawn_nocb_kthreads(void);

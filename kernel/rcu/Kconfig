@@ -247,4 +247,13 @@ config RCU_NOCB_CPU
 	  Say Y here if you want to help to debug reduced OS jitter.
 	  Say N here if you are unsure.
 
+config RCU_LAZY
+	bool "Batch asynchronous RCU callbacks on offloaded CPUs"
+	depends on RCU_NOCB_CPU && PREEMPT_RCU
+	help
+	  Delay the start of a grace period for asynchronous callbacks on
+	  CPUs selected by rcu_nocbs. Flush the batch after one second,
+	  on memory pressure, or when an urgent callback arrives. Leave
+	  this disabled if callback latency is more important than power.
+
 endmenu # "RCU Subsystem"
