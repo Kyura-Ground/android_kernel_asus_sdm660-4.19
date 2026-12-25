@@ -71,8 +71,7 @@ static inline u64 get_time_in_sec(u64 counter)
 
 static inline u64 get_time_in_msec(u64 counter)
 {
-	do_div(counter, MSM_ARCH_TIMER_FREQ);
-	counter *= MSEC_PER_SEC;
+	do_div(counter, MSM_ARCH_TIMER_FREQ / MSEC_PER_SEC);
 
 	return counter;
 }
