@@ -2609,12 +2609,12 @@ static void status_change_work(struct work_struct *work)
 		goto out;
 	}
 
-	rc = power_supply_get_property(fg->batt_psy, POWER_SUPPLY_PROP_STATUS,
-			&prop);
 	rc = fg_config_esr_sw(fg);
 	if (rc < 0)
 		pr_err("Failed to config SW ESR rc=%d\n", rc);
 
+	rc = power_supply_get_property(fg->batt_psy, POWER_SUPPLY_PROP_STATUS,
+				       &prop);
 	if (rc < 0) {
 		pr_err("Error in getting charging status, rc=%d\n", rc);
 		goto out;
