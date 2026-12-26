@@ -684,9 +684,9 @@ out:
 	/* Release IMA access */
 	ret = fg_masked_write(fg, MEM_IF_MEM_INTF_CFG(fg),
 				MEM_ACCESS_REQ_BIT | IACS_SLCT_BIT, 0);
-	if (rc < 0 && ret < 0) {
+	if (ret < 0) {
 		pr_err("failed to reset IMA access bit ret = %d\n", ret);
-		return ret;
+		return rc < 0 ? rc : ret;
 	}
 
 	if (retry) {
@@ -776,9 +776,9 @@ out:
 	/* Release IMA access */
 	ret = fg_masked_write(fg, MEM_IF_MEM_INTF_CFG(fg),
 				MEM_ACCESS_REQ_BIT | IACS_SLCT_BIT, 0);
-	if (rc < 0 && ret < 0) {
+	if (ret < 0) {
 		pr_err("failed to reset IMA access bit ret = %d\n", ret);
-		return ret;
+		return rc < 0 ? rc : ret;
 	}
 
 	if (retry) {
