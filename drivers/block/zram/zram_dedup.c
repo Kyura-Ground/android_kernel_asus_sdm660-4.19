@@ -100,10 +100,10 @@ static unsigned long zram_dedup_put(struct zram *zram,
 	spin_lock(&hash->lock);
 
 	val = --entry->refcount;
-	if (!entry->refcount)
-		rb_erase(&entry->rb_node, &hash->rb_root);
-	else
+	if (val)
 		atomic64_sub(entry->len, &zram->stats.dup_data_size);
+	else if (!RB_EMPTY_NODE(&entry->rb_node))
+		rb_erase(&entry->rb_node, &hash->rb_root);
 
 	spin_unlock(&hash->lock);
 
@@ -208,6 +208,8 @@ void zram_dedup_init_entry(struct zram *zram, struct zram_entry *entry,
 	entry->handle = handle;
 	entry->refcount = 1;
 	entry->len = len;
+	/* A failed write can drop the entry before zram_dedup_insert(). */
+	RB_CLEAR_NODE(&entry->rb_node);
 }
 
 bool zram_dedup_put_entry(struct zram *zram, struct zram_entry *entry)
