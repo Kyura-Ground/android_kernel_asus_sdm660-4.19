@@ -516,7 +516,7 @@ static int fg_get_mem_access_status(struct fg_dev *fg, bool *status)
 	return 0;
 }
 
-static bool is_mem_access_available(struct fg_dev *fg, int access)
+static int fg_wait_for_mem_access(struct fg_dev *fg, int access)
 {
 	bool rif_mem_sts = true;
 	int rc, time_count = 0;
@@ -526,27 +526,21 @@ static bool is_mem_access_available(struct fg_dev *fg, int access)
 		if (rc < 0)
 			return rc;
 
-		/* This is an inverting logic */
 		if (!rif_mem_sts)
-			break;
+			return 0;
 
 		fg_dbg(fg, FG_SRAM_READ | FG_SRAM_WRITE, "MEM_ACCESS_REQ is not clear yet for IMA_%s\n",
 			access ? "write" : "read");
 
-		/*
-		 * Try this no more than 4 times. If MEM_ACCESS_REQ is not
-		 * clear, then return an error instead of waiting for it again.
-		 */
-		if  (time_count > 4) {
-			pr_err("Tried 4 times(~16ms) polling MEM_ACCESS_REQ\n");
-			return false;
+		if (time_count >= 5) {
+			pr_err("MEM_ACCESS_REQ is still set\n");
+			return -EBUSY;
 		}
 
 		/* Wait for 4ms before reading MEM_ACCESS_REQ again */
 		usleep_range(4000, 4100);
 		time_count++;
 	}
-	return true;
 }
 
 static int fg_interleaved_mem_config(struct fg_dev *fg, u8 *val,
@@ -554,9 +548,6 @@ static int fg_interleaved_mem_config(struct fg_dev *fg, u8 *val,
 {
 	int rc = 0;
 	bool burst_mode = false;
-
-	if (!is_mem_access_available(fg, access))
-		return -EBUSY;
 
 	/* configure for IMA access */
 	rc = fg_masked_write(fg, MEM_IF_MEM_INTF_CFG(fg),
@@ -631,6 +622,13 @@ retry:
 		pr_err("Tried %d times\n", RETRY_COUNT);
 		retry = false;
 		goto out;
+	}
+
+	rc = fg_wait_for_mem_access(fg, FG_READ);
+	if (rc < 0) {
+		if (++count < RETRY_COUNT)
+			goto retry;
+		return rc;
 	}
 
 	rc = fg_interleaved_mem_config(fg, val, address, offset, len,
@@ -722,6 +720,13 @@ retry:
 		pr_err("Tried %d times\n", RETRY_COUNT);
 		retry = false;
 		goto out;
+	}
+
+	rc = fg_wait_for_mem_access(fg, FG_WRITE);
+	if (rc < 0) {
+		if (++count < RETRY_COUNT)
+			goto retry;
+		return rc;
 	}
 
 	rc = fg_interleaved_mem_config(fg, val, address, offset, len,
