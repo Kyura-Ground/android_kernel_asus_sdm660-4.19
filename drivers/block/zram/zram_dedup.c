@@ -100,10 +100,13 @@ static unsigned long zram_dedup_put(struct zram *zram,
 	spin_lock(&hash->lock);
 
 	val = --entry->refcount;
-	if (val)
+	if (val) {
 		atomic64_sub(entry->len, &zram->stats.dup_data_size);
-	else if (!RB_EMPTY_NODE(&entry->rb_node))
+	} else if (!RB_EMPTY_NODE(&entry->rb_node)) {
 		rb_erase(&entry->rb_node, &hash->rb_root);
+		/* A lookup can hold the last reference after a slot is freed. */
+		atomic64_sub(entry->len, &zram->stats.compr_data_size);
+	}
 
 	spin_unlock(&hash->lock);
 
