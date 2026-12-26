@@ -64,8 +64,8 @@ static int fg_config_access_mode(struct fg_dev *fg, bool access, bool burst)
 
 static int fg_run_iacs_clear_sequence(struct fg_dev *fg)
 {
-	u8 val, hw_sts, exp_sts;
-	int rc, tries = 250;
+	u8 val, hw_sts, exp_sts = 0;
+	int rc, ret, tries = 250;
 
 	/*
 	 * Values to write for running IACS clear sequence comes from
@@ -92,20 +92,20 @@ static int fg_run_iacs_clear_sequence(struct fg_dev *fg)
 				MEM_ACCESS_REQ_BIT | IACS_SLCT_BIT);
 	if (rc < 0) {
 		pr_err("failed to set ima_req_access bit rc=%d\n", rc);
-		return rc;
+		goto cleanup;
 	}
 
 	/* Delay for the clock to reach FG */
 	usleep_range(35, 40);
 
-	while (1) {
+	do {
 		if (fg->version == GEN4_FG) {
 			val = 0x4;
 			rc = fg_write(fg, MEM_IF_ADDR_MSB(fg), &val, 1);
 			if (rc < 0) {
 				pr_err("failed to write 0x%04x, rc=%d\n",
 					MEM_IF_ADDR_MSB(fg), rc);
-				return rc;
+				goto cleanup;
 			}
 
 			val = 0;
@@ -113,14 +113,14 @@ static int fg_run_iacs_clear_sequence(struct fg_dev *fg)
 			if (rc < 0) {
 				pr_err("failed to write 0x%04x, rc=%d\n",
 					MEM_IF_WR_DATA1(fg), rc);
-				return rc;
+				goto cleanup;
 			}
 
 			rc = fg_read(fg, MEM_IF_RD_DATA1(fg), &val, 1);
 			if (rc < 0) {
 				pr_err("failed to read 0x%04x, rc=%d\n",
 					MEM_IF_RD_DATA1(fg), rc);
-				return rc;
+				goto cleanup;
 			}
 		} else { /* GEN3 FG */
 			val = 0;
@@ -128,7 +128,7 @@ static int fg_run_iacs_clear_sequence(struct fg_dev *fg)
 			if (rc < 0) {
 				pr_err("failed to write 0x%04x, rc=%d\n",
 					MEM_IF_ADDR_MSB(fg), rc);
-				return rc;
+				goto cleanup;
 			}
 
 			val = 0;
@@ -136,14 +136,14 @@ static int fg_run_iacs_clear_sequence(struct fg_dev *fg)
 			if (rc < 0) {
 				pr_err("failed to write 0x%04x, rc=%d\n",
 					MEM_IF_WR_DATA3(fg), rc);
-				return rc;
+				goto cleanup;
 			}
 
 			rc = fg_read(fg, MEM_IF_RD_DATA3(fg), &val, 1);
 			if (rc < 0) {
 				pr_err("failed to read 0x%04x, rc=%d\n",
 					MEM_IF_RD_DATA3(fg), rc);
-				return rc;
+				goto cleanup;
 			}
 		}
 
@@ -153,7 +153,7 @@ static int fg_run_iacs_clear_sequence(struct fg_dev *fg)
 		rc = fg_read(fg, MEM_IF_IMA_HW_STS(fg), &hw_sts, 1);
 		if (rc < 0) {
 			pr_err("failed to read ima_hw_sts rc=%d\n", rc);
-			return rc;
+			goto cleanup;
 		}
 
 		if (hw_sts != 0)
@@ -162,37 +162,36 @@ static int fg_run_iacs_clear_sequence(struct fg_dev *fg)
 		rc = fg_read(fg, MEM_IF_IMA_EXP_STS(fg), &exp_sts, 1);
 		if (rc < 0) {
 			pr_err("failed to read ima_exp_sts rc=%d\n", rc);
-			return rc;
+			goto cleanup;
 		}
 
-		if (exp_sts == 0 || !(--tries))
+		if (!exp_sts)
 			break;
+	} while (--tries);
+
+	if (!tries) {
+		pr_err("IACS clear timed out, %s=0x%02x\n",
+		       hw_sts ? "hw_sts" : "exp_sts",
+		       hw_sts ? hw_sts : exp_sts);
+		rc = -ETIMEDOUT;
 	}
 
-	if (!tries)
-		pr_err("Failed to clear the error? hw_sts: %x exp_sts: %d\n",
-			hw_sts, exp_sts);
-
-	rc = fg_masked_write(fg, MEM_IF_IMA_CFG(fg), IACS_CLR_BIT, 0);
-	if (rc < 0) {
-		pr_err("failed to write 0x%04x, rc=%d\n", MEM_IF_IMA_CFG(fg),
-			rc);
-		return rc;
-	}
+cleanup:
+	/* Finish both cleanup steps and preserve the first error. */
+	ret = fg_masked_write(fg, MEM_IF_IMA_CFG(fg), IACS_CLR_BIT, 0);
+	if (!rc)
+		rc = ret;
 
 	udelay(5);
 
-	rc = fg_masked_write(fg, MEM_IF_MEM_INTF_CFG(fg),
-				MEM_ACCESS_REQ_BIT | IACS_SLCT_BIT, 0);
-	if (rc < 0) {
-		pr_err("failed to write to 0x%04x, rc=%d\n",
-			MEM_IF_MEM_INTF_CFG(fg), rc);
-		return rc;
-	}
+	ret = fg_masked_write(fg, MEM_IF_MEM_INTF_CFG(fg),
+			      MEM_ACCESS_REQ_BIT | IACS_SLCT_BIT, 0);
+	if (!rc)
+		rc = ret;
 
 	/* Delay before next transaction is attempted */
 	usleep_range(35, 40);
-	fg_dbg(fg, FG_SRAM_READ | FG_SRAM_WRITE, "IACS clear sequence complete\n");
+	fg_dbg(fg, FG_SRAM_READ | FG_SRAM_WRITE, "IACS clear rc=%d\n", rc);
 	return rc;
 }
 
