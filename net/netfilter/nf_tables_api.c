@@ -4882,7 +4882,6 @@ err5:
 	kfree(trans);
 err_set_size:
 	atomic_dec(&set->nelems);
-err4:
 	kfree(elem.priv);
 err3:
 	if (nla[NFTA_SET_ELEM_DATA] != NULL)
