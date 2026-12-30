@@ -789,6 +789,7 @@ void iommu_dma_invalidate_sg(struct scatterlist *sg, int nents)
  * aligned to IOMMU pages. Hence the need for this complicated bit of
  * impedance-matching, to be able to hand off a suitably-aligned list,
  * but still preserve the original offsets and sizes for the caller.
+ * Return zero on failure after restoring the entries already prepared.
  */
 size_t iommu_dma_prepare_map_sg(struct device *dev, struct iova_domain *iovad,
 				struct scatterlist *sg, int nents)
@@ -850,6 +851,10 @@ size_t iommu_dma_prepare_map_sg(struct device *dev, struct iova_domain *iovad,
 	}
 
 	return iova_len;
+
+out_restore_sg:
+	iommu_dma_invalidate_sg(sg, i + 1);
+	return 0;
 }
 
 int iommu_dma_map_sg(struct device *dev, struct scatterlist *sg,
@@ -868,6 +873,8 @@ int iommu_dma_map_sg(struct device *dev, struct scatterlist *sg,
 	iovad = &cookie->iovad;
 
 	iova_len = iommu_dma_prepare_map_sg(dev, iovad, sg, nents);
+	if (!iova_len)
+		return 0;
 
 	iova = iommu_dma_alloc_iova(domain, iova_len, dma_get_mask(dev), dev);
 	if (!iova)
