@@ -288,6 +288,11 @@
     status = "okay";
 };
 
+&sdhc_1 {
+	resets = <&clock_gcc GCC_SDCC1_BCR>;
+	reset-names = "core_reset";
+};
+
 &sdhc_2 {
 	/* Убираем сломанный interrupt-map.
 	 * 4 ячейки для GIC (&intc 0 0 125) несовместимы
