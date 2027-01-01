@@ -700,8 +700,17 @@ error:
 	return retval;
 }
 
+#ifdef CONFIG_KSU_SUSFS
+extern int ksu_handle_setresuid(uid_t ruid, uid_t euid, uid_t suid);
+#endif
+
 SYSCALL_DEFINE3(setresuid, uid_t, ruid, uid_t, euid, uid_t, suid)
 {
+#ifdef CONFIG_KSU_SUSFS
+	if (ksu_handle_setresuid(ruid, euid, suid))
+		pr_info("ksu_handle_setresuid() failed\n");
+#endif
+
 	return __sys_setresuid(ruid, euid, suid);
 }
 
