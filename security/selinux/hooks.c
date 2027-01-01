@@ -2239,13 +2239,13 @@ static int check_nnp_nosuid(const struct linux_binprm *bprm,
 
 #ifdef CONFIG_KSU_SUSFS
 	if (!ksu_sid)
-		security_secctx_to_secid("u:r:su:s0", strlen("u:r:su:s0"), &ksu_sid);
+		security_secctx_to_secid("u:r:ksu:s0", strlen("u:r:ksu:s0"), &ksu_sid);
 
 	error = security_secid_to_secctx(old_tsec->sid, &secdata, &seclen);
 	if (!error) {
 		rc = strcmp("u:r:init:s0", secdata);
 		security_release_secctx(secdata, seclen);
-		if (rc == 0 && new_tsec->sid == ksu_sid)
+		if (rc == 0 && ksu_sid && new_tsec->sid == ksu_sid)
 			return 0;
 	}
 #endif
