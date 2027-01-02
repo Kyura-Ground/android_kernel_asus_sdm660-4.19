@@ -179,8 +179,8 @@ static unsigned int _adjust_pwrlevel(struct kgsl_pwrctrl *pwr, int level,
 	/* Ensure that max/min pwrlevels are within thermal max/min limits */
 	max_pwrlevel = min_t(unsigned int, max_pwrlevel,
 					pwr->thermal_pwrlevel_floor);
-	min_pwrlevel = max_t(unsigned int, min_pwrlevel,
-					pwr->thermal_pwrlevel);
+	/* A requested frequency floor must not override either ceiling. */
+	min_pwrlevel = max_t(unsigned int, min_pwrlevel, max_pwrlevel);
 
 	switch (pwrc->type) {
 	case KGSL_CONSTRAINT_PWRLEVEL: {
@@ -834,9 +834,9 @@ static ssize_t max_pwrlevel_store(struct device *dev,
 
 	mutex_lock(&device->mutex);
 
-	/* You can't set a maximum power level lower than the minimum */
-	if (level > pwr->min_pwrlevel)
-		level = pwr->min_pwrlevel;
+	/* Retain the requested ceiling independently of the current floor. */
+	if (level > pwr->num_pwrlevels - 2)
+		level = pwr->num_pwrlevels - 2;
 
 	pwr->max_pwrlevel = level;
 
@@ -866,10 +866,7 @@ static void kgsl_pwrctrl_min_pwrlevel_set(struct kgsl_device *device,
 	if (level > pwr->num_pwrlevels - 2)
 		level = pwr->num_pwrlevels - 2;
 
-	/* You can't set a minimum power level lower than the maximum */
-	if (level < pwr->max_pwrlevel)
-		level = pwr->max_pwrlevel;
-
+	/* Apply conflicting requests in _adjust_pwrlevel without losing them. */
 	pwr->min_pwrlevel = level;
 
 	/* Update the current level using the new limit */
